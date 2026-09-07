@@ -223,27 +223,25 @@ export function AppShell({
               onChange={changeWorkspace}
             />
           </div>
-          {workspaces.length > 0 ? (
-            <div className="px-2 pb-1">
-              <Button
-                variant="outline"
-                className="h-8 w-full justify-start gap-2"
-                onClick={() => setCreateOpen(true)}
-              >
-                <PlusIcon />
-                New workspace
-              </Button>
-              <CreateWorkspaceDialog
-                open={createOpen}
-                onOpenChange={setCreateOpen}
-                onCreated={(ws) =>
-                  setWorkspaces((prev) =>
-                    prev.some((w) => w.id === ws.id) ? prev : [...prev, ws],
-                  )
-                }
-              />
-            </div>
-          ) : null}
+          <div className="px-2 pb-1">
+            <Button
+              variant="outline"
+              className="h-8 w-full justify-start gap-2"
+              onClick={() => setCreateOpen(true)}
+            >
+              <PlusIcon />
+              New workspace
+            </Button>
+            <CreateWorkspaceDialog
+              open={createOpen}
+              onOpenChange={setCreateOpen}
+              onCreated={(ws) =>
+                setWorkspaces((prev) =>
+                  prev.some((w) => w.id === ws.id) ? prev : [...prev, ws],
+                )
+              }
+            />
+          </div>
         </SidebarHeader>
         <SidebarContent>
           <AppNav />
@@ -277,7 +275,7 @@ export function AppShell({
             <MoonIcon className="hidden dark:block" />
           </Button>
         </header>
-        <div className="flex flex-1 flex-col p-4 md:p-6">{children}</div>
+        <div className="flex min-w-0 flex-1 flex-col p-4 md:p-6">{children}</div>
       </SidebarInset>
     </SidebarProvider>
   );

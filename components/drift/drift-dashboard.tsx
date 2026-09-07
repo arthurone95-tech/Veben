@@ -28,6 +28,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
+import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 
 function alignBand(blueprint: string | null, message: string): "aligned" | "minor" | "major" | "none" {
   if (!blueprint) return "none";
@@ -49,6 +50,7 @@ export function DriftDashboard({
   hasWorkspace: boolean;
 }) {
   const router = useRouter();
+  usePersistedProject({ projects, projectId, basePath: "/drift" });
   const [syncing, setSyncing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
 

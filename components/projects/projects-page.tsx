@@ -126,21 +126,32 @@ export function ProjectsPage({
                 className="max-w-72"
                 aria-label="Filter projects"
               />
-              <Table>
+              <div className="w-full overflow-x-auto">
+                <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead className="hidden md:table-cell">Repository</TableHead>
-                    <TableHead>Blueprint</TableHead>
-                    <TableHead>Drift</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
+                    <TableHead className="min-w-32">Name</TableHead>
+                    <TableHead className="hidden w-[26%] min-w-0 lg:table-cell">
+                      Repository
+                    </TableHead>
+                    <TableHead className="w-[18%] min-w-28 whitespace-nowrap text-center">
+                      Blueprint
+                    </TableHead>
+                    <TableHead className="w-[16%] min-w-24 whitespace-nowrap text-center">
+                      Drift
+                    </TableHead>
+                    <TableHead className="w-20 whitespace-nowrap text-center">
+                      Actions
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {visible.map((p) => (
                     <TableRow key={p.id}>
-                      <TableCell className="font-medium">{p.name}</TableCell>
-                      <TableCell className="hidden md:table-cell">
+                      <TableCell className="font-medium">
+                        <span className="block max-w-56 truncate">{p.name}</span>
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell">
                         <ProjectRepoDialog
                           projectId={p.id}
                           name={p.name}
@@ -148,7 +159,7 @@ export function ProjectsPage({
                           onDone={() => router.refresh()}
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap text-center">
                         {p.blueprintVersion ? (
                           <Badge variant={p.isLocked ? "default" : "outline"}>
                             v{p.blueprintVersion}
@@ -160,29 +171,44 @@ export function ProjectsPage({
                           <span className="text-sm text-muted-foreground">Not locked</span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap text-center">
                         {p.latestScore !== null && p.latestBand ? (
                           <DeviationBadge band={p.latestBand} score={p.latestScore} />
                         ) : (
                           <span className="text-sm text-muted-foreground">No data</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" nativeButton={false} render={<a href={`/blueprint?project=${p.id}`} />}>
-                            <ScrollTextIcon />
-                            Blueprint
+                      <TableCell>
+                        <div className="flex justify-center gap-1">
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="size-8"
+                            title="Open Blueprint"
+                            aria-label={`Open Blueprint for ${p.name}`}
+                            nativeButton={false}
+                            render={<a href={`/blueprint?project=${p.id}&ws=${workspaceId}`} />}
+                          >
+                            <ScrollTextIcon className="size-4" />
                           </Button>
-                          <Button size="sm" variant="ghost" nativeButton={false} render={<a href={`/drift?project=${p.id}`} />}>
-                            <ActivityIcon />
-                            Drift
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="size-8"
+                            title="Open Drift"
+                            aria-label={`Open Drift for ${p.name}`}
+                            nativeButton={false}
+                            render={<a href={`/drift?project=${p.id}&ws=${workspaceId}`} />}
+                          >
+                            <ActivityIcon className="size-4" />
                           </Button>
                         </div>
                       </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
-              </Table>
+                </Table>
+              </div>
               {visible.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No projects match “{filter}”.</p>
               ) : null}
@@ -332,10 +358,10 @@ function ProjectRepoDialog({
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (o) setValue(repoUrl ?? ""); }}>
       <DialogTrigger
         render={
-          <Button size="sm" variant="ghost" className="h-7 max-w-full gap-1.5 px-2" disabled={busy}>
+          <Button size="sm" variant="ghost" className="-ml-2 h-7 max-w-full justify-start gap-1.5 px-2" disabled={busy}>
             <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
             {repoUrl ? (
-              <span className="max-w-44 truncate font-mono text-xs">{repoUrl}</span>
+              <span className="max-w-52 truncate font-mono text-xs">{repoUrl}</span>
             ) : (
               <span className="font-mono text-xs text-muted-foreground">Add repository</span>
             )}

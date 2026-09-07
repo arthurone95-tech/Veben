@@ -46,6 +46,7 @@ import {
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
+import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 
 const TOOLBAR = [
   { label: "Bold", icon: BoldIcon, wrap: (s: string) => `**${s}**`, block: false },
@@ -69,6 +70,7 @@ export function BlueprintPage({
   hasWorkspace: boolean;
 }) {
   const router = useRouter();
+  usePersistedProject({ projects, projectId, basePath: "/blueprint" });
   const [content, setContent] = React.useState(blueprint?.content ?? "");
   const [mode, setMode] = React.useState<"preview" | "raw">("preview");
   const [editing, setEditing] = React.useState(!blueprint?.isLocked);
