@@ -1,0 +1,274 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import {
+  ActivityIcon,
+  GitCommitIcon,
+  RefreshCwIcon,
+  Loader2Icon,
+  TrendingUpIcon,
+} from "lucide-react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { syncProjectAction, type CommitRow, type DriftView } from "@/lib/actions/sync";
+import { deviationScore } from "@/lib/ai/deviation";
+import { deviationBand } from "@/lib/utils/deviation-band";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/shared/empty-state";
+import { StatusBanner } from "@/components/shared/status-banner";
+import { DeviationBadge } from "@/components/shared/deviation-badge";
+import { ProjectPicker } from "@/components/dashboard/project-picker";
+
+function alignBand(blueprint: string | null, message: string): "aligned" | "minor" | "major" | "none" {
+  if (!blueprint) return "none";
+  const score = deviationScore(blueprint, [message]);
+  if (score === null) return "none";
+  const band = deviationBand(score);
+  return band === "on-track" ? "aligned" : band;
+}
+
+export function DriftDashboard({
+  projects,
+  projectId,
+  drift,
+  hasWorkspace,
+}: {
+  projects: { id: string; name: string }[];
+  projectId: string | null;
+  drift: DriftView | null;
+  hasWorkspace: boolean;
+}) {
+  const router = useRouter();
+  const [syncing, setSyncing] = React.useState(false);
+  const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
+
+  async function handleSync() {
+    if (!projectId) return;
+    setSyncing(true);
+    setBanner(null);
+    const result = await syncProjectAction(projectId);
+    if (result.ok) {
+      setBanner({
+        tone: "success",
+        text: `Synced ${result.commits} commits. Deviation ${Math.round(result.deviation * 100)}% (${result.band}).`,
+      });
+      router.refresh();
+    } else {
+      setBanner({ tone: "error", text: result.error });
+    }
+    setSyncing(false);
+  }
+
+  if (!hasWorkspace) {
+    return (
+      <EmptyState
+        icon={<ActivityIcon className="size-6" />}
+        title="No workspace yet"
+        description="Create a workspace and a project to start tracking drift."
+      />
+    );
+  }
+  if (!projectId) {
+    return (
+      <div className="space-y-6">
+        <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+        <ProjectPicker projects={projects} value={null} basePath="/drift" />
+        <EmptyState
+          icon={<ActivityIcon className="size-6" />}
+          title="Select a project"
+          description="Choose a project to see how far implementation has drifted from the Blueprint."
+        />
+      </div>
+    );
+  }
+
+  if (!drift) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  const percent = drift.latestScore === null ? null : Math.round(drift.latestScore * 100);
+  const chartData = drift.history.map((h) => ({
+    label: new Date(h.at).toLocaleDateString(),
+    score: Math.round(h.score * 100),
+  }));
+
+  const states: React.ReactNode[] = [];
+  if (drift.blueprintVersion === null) {
+    states.push(
+      <EmptyState
+        key="bp"
+        icon={<TrendingUpIcon className="size-6" />}
+        title="Lock the Blueprint first"
+        description="Drift is measured against the True North. Lock a Blueprint to enable sync."
+        action={<Button render={<a href={`/blueprint?project=${projectId}`} />}>Open Blueprint</Button>}
+      />,
+    );
+  }
+  if (drift.commits.length === 0 && drift.latestScore === null) {
+    states.push(
+      <EmptyState
+        key="commits"
+        icon={<GitCommitIcon className="size-6" />}
+        title="No data yet"
+        description="Connect GitHub and sync this project to pull its commit history."
+      />,
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+        <ProjectPicker projects={projects} value={projectId} basePath="/drift" />
+      </div>
+
+      {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
+      {states.length > 0 && !drift.latestScore ? <div className="space-y-4">{states}</div> : null}
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-1">
+          <CardHeader>
+            <CardTitle className="text-lg font-medium">Deviation Score</CardTitle>
+            <CardDescription>Blueprint v{drift.blueprintVersion ?? "—"} as reference</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {drift.latestScore === null || !drift.band ? (
+              <div className="flex items-center gap-3">
+                <Skeleton className="h-12 w-32" />
+              </div>
+            ) : (
+              <>
+                <p className="font-sans text-3xl font-semibold tracking-tight">{percent}%</p>
+                <DeviationBadge band={drift.band} score={drift.latestScore} />
+                <p className="text-sm text-muted-foreground">
+                  {drift.thresholdExceeded
+                    ? "Major drift threshold crossed — inspect required."
+                    : "Below the major drift threshold."}
+                </p>
+              </>
+            )}
+            <Button onClick={handleSync} disabled={syncing || drift.blueprintVersion === null} className="w-full">
+              {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+              {syncing ? "Syncing…" : "Sync now"}
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle className="text-lg font-medium">Trend</CardTitle>
+            <CardDescription>Deviation over recent syncs</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {chartData.length < 2 ? (
+              <EmptyState
+                icon={<TrendingUpIcon className="size-6" />}
+                title="Not enough history"
+                description="Sync two or more times to render the deviation trend."
+              />
+            ) : (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={chartData}>
+                    <defs>
+                      <linearGradient id="devGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--color-deviation)" stopOpacity={0.35} />
+                        <stop offset="100%" stopColor="var(--color-deviation)" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fontSize: 12 }} stroke="var(--muted-foreground)" />
+                    <YAxis
+                      domain={[0, 100]}
+                      tick={{ fontSize: 12 }}
+                      stroke="var(--muted-foreground)"
+                      width={36}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        background: "var(--popover)",
+                        border: "1px solid var(--border)",
+                        borderRadius: 8,
+                        fontSize: 12,
+                      }}
+                      formatter={(value) => [`${value ?? 0}%`, "Deviation"]}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="score"
+                      stroke="var(--color-deviation)"
+                      fill="url(#devGrad)"
+                      strokeWidth={2}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="flex-row items-center justify-between space-y-0">
+          <CardTitle className="text-lg font-medium">Recent Commits</CardTitle>
+          <span className="text-sm text-muted-foreground">{drift.commits.length} latest</span>
+        </CardHeader>
+        <CardContent>
+          {drift.commits.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No commits synced yet.</p>
+          ) : (
+            <CommitList rows={drift.commits} blueprint={drift.blueprintContent} />
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function CommitList({ rows, blueprint }: { rows: CommitRow[]; blueprint: string | null }) {
+  return (
+    <ul className="divide-y divide-border">
+      {rows.map((c) => {
+        const band = alignBand(blueprint, c.message);
+        return (
+          <li key={c.sha ?? c.message} className="flex items-center gap-3 py-2.5">
+            <span
+              className="size-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor:
+                  band === "aligned"
+                    ? "var(--on-track)"
+                    : band === "minor"
+                      ? "var(--deviation)"
+                      : band === "major"
+                        ? "var(--destructive)"
+                        : "var(--muted-foreground)",
+              }}
+            />
+            <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">
+              {c.sha.slice(0, 7)}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-sm">{c.message}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{c.author}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

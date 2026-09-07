@@ -1,0 +1,105 @@
+"use server";
+
+import { z } from "zod";
+import { eq, desc } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { deviations, projects, snapshots } from "@/lib/db/schema";
+import { requireUserId } from "./auth";
+import { getOwnedWorkspaceOrNull, getProjectWithAccess } from "@/lib/db/access";
+import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
+import { deviationBand } from "@/lib/utils/deviation-band";
+
+const CreateProjectSchema = z.object({
+  workspaceId: z.string().uuid(),
+  name: z.string().trim().min(1, "Project name is required.").max(120),
+  repoUrl: z.string().trim().url("Repository URL must be a valid URL.").max(500).optional().or(z.literal("")),
+});
+
+export async function createProjectAction(input: {
+  workspaceId: string;
+  name: string;
+  repoUrl?: string;
+}) {
+  const userId = await requireUserId();
+  const parsed = CreateProjectSchema.safeParse(input);
+  if (!parsed.success) return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid input." };
+
+  const workspace = await getOwnedWorkspaceOrNull(userId, parsed.data.workspaceId);
+  if (!workspace) return { ok: false as const, error: "Workspace not found." };
+
+  const [project] = await db
+    .insert(projects)
+    .values({
+      workspaceId: parsed.data.workspaceId,
+      name: parsed.data.name,
+      repoUrl: parsed.data.repoUrl?.trim() ? parsed.data.repoUrl.trim() : null,
+    })
+    .returning();
+
+  revalidatePath("/projects");
+  revalidatePath("/blueprint");
+  return { ok: true as const, project: { id: project.id, name: project.name } };
+}
+
+export async function listProjectsAction(workspaceId: string) {
+  const userId = await requireUserId();
+  const workspace = await getOwnedWorkspaceOrNull(userId, workspaceId);
+  if (!workspace) return [];
+  const rows = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.workspaceId, workspaceId))
+    .orderBy(projects.name);
+  return rows.map((p) => ({ id: p.id, name: p.name, repoUrl: p.repoUrl }));
+}
+
+export async function getProjectAction(projectId: string) {
+  const userId = await requireUserId();
+  const access = await getProjectWithAccess(userId, projectId);
+  if (!access) return null;
+  return {
+    id: access.project.id,
+    name: access.project.name,
+    repoUrl: access.project.repoUrl,
+    workspaceId: access.workspaceId,
+  };
+}
+
+/** Projects table payload: name, repo, Blueprint status, latest Deviation badge. */
+export async function getProjectsOverviewAction(workspaceId: string) {
+  const userId = await requireUserId();
+  const workspace = await getOwnedWorkspaceOrNull(userId, workspaceId);
+  if (!workspace) return [];
+
+  const rows = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.workspaceId, workspaceId))
+    .orderBy(projects.name);
+
+  const overview = await Promise.all(
+    rows.map(async (project) => {
+      const bp = await getLatestBlueprint(project.id);
+      const dev = await db
+        .select({ score: deviations.score, at: snapshots.capturedAt })
+        .from(deviations)
+        .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
+        .where(eq(snapshots.projectId, project.id))
+        .orderBy(desc(snapshots.capturedAt))
+        .limit(1);
+      return {
+        id: project.id,
+        name: project.name,
+        repoUrl: project.repoUrl,
+        blueprintVersion: bp?.version ?? null,
+        isLocked: bp?.isLocked ?? false,
+        latestScore: dev[0]?.score ?? null,
+        latestBand: dev[0] ? deviationBand(dev[0].score) : null,
+        latestAt: dev[0]?.at.toISOString() ?? null,
+      };
+    }),
+  );
+
+  return overview;
+}
