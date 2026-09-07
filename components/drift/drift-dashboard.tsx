@@ -116,7 +116,7 @@ export function DriftDashboard({
         icon={<TrendingUpIcon className="size-6" />}
         title="Lock the Blueprint first"
         description="Drift is measured against the True North. Lock a Blueprint to enable sync."
-        action={<Button render={<a href={`/blueprint?project=${projectId}`} />}>Open Blueprint</Button>}
+        action={<Button nativeButton={false} render={<a href={`/blueprint?project=${projectId}`} />}>Open Blueprint</Button>}
       />,
     );
   }

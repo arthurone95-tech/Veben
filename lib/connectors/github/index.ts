@@ -11,13 +11,16 @@ import { NormalizedShapeSchema, GitHubRepoUrlSchema } from "../schemas";
 
 /**
  * GitHub Connector (docs/02 Module B, docs/07 §1, docs/08 §2).
- * Read-only by design: scopes are limited to repo:read, repo:status and
- * pull_requests:read. We never request write/admin scopes.
+ * The app only reads commit and PR data; it never performs write operations.
+ * Classic OAuth has no read-only scope for private repos, so we request the
+ * `repo` scope (the only classic scope that authorizes reading private repo
+ * content). `repo:read` and `pull_requests:read` are GitHub App / fine-grained
+ * PAT permission names and are NOT valid classic OAuth scope names.
  */
 const GITHUB_API = "https://api.github.com";
 const GITHUB_LOGIN = "https://github.com/login/oauth";
 
-export const GITHUB_SCOPES = ["repo:read", "repo:status", "pull_requests:read"] as const;
+export const GITHUB_SCOPES = ["repo"] as const;
 
 async function githubGet<T>(path: string, token: string): Promise<T> {
   const res = await fetch(`${GITHUB_API}${path}`, {

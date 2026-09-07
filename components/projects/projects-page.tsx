@@ -7,9 +7,10 @@ import {
   PlusIcon,
   ScrollTextIcon,
   ActivityIcon,
+  GitBranchIcon,
 } from "lucide-react";
-import { createWorkspaceAction } from "@/lib/actions/workspaces";
-import { createProjectAction } from "@/lib/actions/projects";
+import { createProjectAction, updateProjectRepoAction } from "@/lib/actions/projects";
+import { CreateWorkspaceDialog } from "@/components/shared/create-workspace-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
@@ -69,12 +71,12 @@ export function ProjectsPage({
   if (!workspaceId) {
     return (
       <div className="space-y-6">
-        <PageHead title="Projects" action={<NewWorkspaceDialog />} />
+        <PageHead title="Projects" />
         <EmptyState
           icon={<FolderPlusIcon className="size-6" />}
           title="No workspace yet"
           description="Create a workspace to organize your projects and their Blueprints."
-          action={<NewWorkspaceDialog triggerVariant />}
+          action={<CreateWorkspaceDialog />}
         />
       </div>
     );
@@ -83,9 +85,9 @@ export function ProjectsPage({
   return (
     <div className="space-y-6">
       <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-2xl font-semibold tracking-tight">Projects</CardTitle>
-          <div className="flex items-center gap-2">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <CardTitle className="shrink-0 text-2xl font-semibold tracking-tight">Projects</CardTitle>
             <WorkspaceSwitcherInline
               workspaces={workspaces}
               value={workspaceId}
@@ -94,11 +96,16 @@ export function ProjectsPage({
                 router.refresh();
               }}
             />
-            <NewProjectDialog
-              workspaceId={workspaceId}
-              onDone={() => router.refresh()}
-            />
           </div>
+          {projects.length > 0 ? (
+            <div className="flex shrink-0 items-center gap-3">
+              <Separator orientation="vertical" className="h-6" />
+              <NewProjectDialog
+                workspaceId={workspaceId}
+                onDone={() => router.refresh()}
+              />
+            </div>
+          ) : null}
         </CardHeader>
         <CardContent>
           {projects.length === 0 ? (
@@ -133,8 +140,13 @@ export function ProjectsPage({
                   {visible.map((p) => (
                     <TableRow key={p.id}>
                       <TableCell className="font-medium">{p.name}</TableCell>
-                      <TableCell className="hidden max-w-56 truncate font-mono text-xs text-muted-foreground md:table-cell">
-                        {p.repoUrl ?? "—"}
+                      <TableCell className="hidden md:table-cell">
+                        <ProjectRepoDialog
+                          projectId={p.id}
+                          name={p.name}
+                          repoUrl={p.repoUrl}
+                          onDone={() => router.refresh()}
+                        />
                       </TableCell>
                       <TableCell>
                         {p.blueprintVersion ? (
@@ -157,11 +169,11 @@ export function ProjectsPage({
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" render={<a href={`/blueprint?project=${p.id}`} />}>
+                          <Button size="sm" variant="ghost" nativeButton={false} render={<a href={`/blueprint?project=${p.id}`} />}>
                             <ScrollTextIcon />
                             Blueprint
                           </Button>
-                          <Button size="sm" variant="ghost" render={<a href={`/drift?project=${p.id}`} />}>
+                          <Button size="sm" variant="ghost" nativeButton={false} render={<a href={`/drift?project=${p.id}`} />}>
                             <ActivityIcon />
                             Drift
                           </Button>
@@ -195,72 +207,6 @@ function PageHead({
       {action}
     </div>
   );
-}
-
-function WorkspaceNewContent({ triggerVariant }: { triggerVariant?: boolean }) {
-  const router = useRouter();
-  const [open, setOpen] = React.useState(false);
-  const [name, setName] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
-  const [busy, setBusy] = React.useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    const result = await createWorkspaceAction({ name });
-    if (result.ok) {
-      setOpen(false);
-      setName("");
-      router.push(`/projects?ws=${result.workspace.id}`);
-      router.refresh();
-    } else {
-      setError(result.error);
-    }
-    setBusy(false);
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={
-          <Button variant={triggerVariant ? "default" : "outline"} disabled={busy}>
-            <PlusIcon />
-            New Workspace
-          </Button>
-        }
-      />
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>New workspace</DialogTitle>
-          <DialogDescription>Workspaces group projects that share connections.</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
-          {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}
-          <div className="space-y-2">
-            <Label htmlFor="ws-name">Name</Label>
-            <Input
-              id="ws-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              maxLength={100}
-              autoFocus
-            />
-          </div>
-          <DialogFooter>
-            <Button type="submit" disabled={busy}>
-              Create workspace
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function NewWorkspaceDialog({ triggerVariant }: { triggerVariant?: boolean }) {
-  return <WorkspaceNewContent triggerVariant={triggerVariant} />;
 }
 
 function ProjectNewContent({
@@ -341,6 +287,84 @@ function ProjectNewContent({
           <DialogFooter>
             <Button type="submit" disabled={busy}>
               Create project
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProjectRepoDialog({
+  projectId,
+  name,
+  repoUrl,
+  onDone,
+}: {
+  projectId: string;
+  name: string;
+  repoUrl: string | null;
+  onDone: () => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [value, setValue] = React.useState(repoUrl ?? "");
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const result = await updateProjectRepoAction({
+      projectId,
+      repoUrl: value.trim() || undefined,
+    });
+    if (result.ok) {
+      setOpen(false);
+      onDone();
+    } else {
+      setError(result.error);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (o) setValue(repoUrl ?? ""); }}>
+      <DialogTrigger
+        render={
+          <Button size="sm" variant="ghost" className="h-7 max-w-full gap-1.5 px-2" disabled={busy}>
+            <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            {repoUrl ? (
+              <span className="max-w-44 truncate font-mono text-xs">{repoUrl}</span>
+            ) : (
+              <span className="font-mono text-xs text-muted-foreground">Add repository</span>
+            )}
+          </Button>
+        }
+      />
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Project repository</DialogTitle>
+          <DialogDescription>
+            Set the GitHub repository for “{name}”. Sync and Drift use this URL.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}
+          <div className="space-y-2">
+            <Label htmlFor="pr-repo">Repository URL (optional)</Label>
+            <Input
+              id="pr-repo"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder="https://github.com/owner/repo"
+              type="url"
+            />
+            <p className="text-xs text-muted-foreground">Leave empty to remove the repository URL.</p>
+          </div>
+          <DialogFooter>
+            <Button type="submit" disabled={busy}>
+              Save
             </Button>
           </DialogFooter>
         </form>

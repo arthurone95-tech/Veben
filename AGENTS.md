@@ -556,3 +556,18 @@ Completing a phase does not automatically authorize work on the next phase.
 Do not introduce future-phase features, screens, or architecture merely because they may eventually be required.
 
 When future work is relevant, record it as a dependency, recommendation, or future task instead.
+
+
+Update docs/14-errors-and-resolutions.md
+Whenever an important, repeatable, blocking, unexpected, or verification-related problem is discovered during development:
+
+1. Add a numbered entry to the file when the problem is discovered.
+2. Record the cause when it is determined.
+3. Update the same entry with the resolution after the problem is solved.
+4. Include useful lessons learned when appropriate.
+5. Do not log trivial mistakes or ordinary development noise.
+
+This documentation rule applies throughout the Veben project.
+
+Do not modify unrelated instructions or files. Do not commit or push yet.
+

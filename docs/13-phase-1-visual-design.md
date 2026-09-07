@@ -13,7 +13,7 @@ Scope: This document is the approved design reference for Phase 1 implementation
 - Dark mode first, with a clean light-mode fallback.
 - Architectural, clean, minimalist, high-information density.
 - Semantic colors: amber = Deviation, emerald = On-Track, rose = Foundation Breach / Major Drift.
-- Connector access is read-only (GitHub scopes `repo:read`, `repo:status`, `pull_requests:read`; never `repo:write`/admin).
+- Connector access is read-only as used (GitHub classic OAuth scope `repo` — required to read private repo commits/PRs; `repo:read`/`pull_requests:read` are GitHub App PAT permission names, not OAuth scopes; the connector never performs write operations).
 - "Lock Blueprint" is the True North action; Revision has a human-written reason.
 - Skeleton loading states for every data fetch; error copy "Unavailable - API rate limit exceeded."
 - Name stays swappable via `APP_NAME = "veben"` pattern.

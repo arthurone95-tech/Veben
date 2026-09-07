@@ -22,7 +22,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { WorkspaceSwitcherInline } from "@/components/projects/workspace-switcher-inline";
 import { cn } from "cn";
 
-const GITHUB_SCOPES = ["repo:read", "repo:status", "pull_requests:read"];
+const GITHUB_SCOPES = ["repo"];
 
 interface ConnectionView {
   connected: boolean;
@@ -134,6 +134,7 @@ export function ConnectionsPage({
                 Authorize read-only access to measure intent against your repositories.
               </p>
               <Button
+                nativeButton={false}
                 render={<a href={`/api/connectors/github/oauth?ws=${workspaceId}`} />}
               >
                 <PlugIcon />
@@ -173,6 +174,7 @@ export function ConnectionsPage({
               <div className="flex items-center justify-end gap-2">
                 <Button
                   variant="outline"
+                  nativeButton={false}
                   render={<a href={`/drift`} />}
                 >
                   <CableIcon />

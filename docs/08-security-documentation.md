@@ -9,11 +9,10 @@
 ## 2. Authorization (RBAC + RLS)
 - **Roles:** Owner, Admin, Member, Viewer (per Workspace).
 - **Row Level Security:** Strictly enforced at the PostgreSQL level. All queries are filtered by `workspace_id` and user membership.
-- **API Token Scopes:** When connecting GitHub/Vercel, we request the **minimum scopes**:
-  - `repo:read` (for code)
-  - `repo:status` (for commit statuses)
-  - `pull_requests:read` (for PR metadata)
-  - *We explicitly do NOT request `repo:write` or `admin` scopes.*
+- **API Token Scopes:** When connecting GitHub, we request the **minimum classic OAuth scope** required to read the repos the user chooses:
+  - `repo` — the only classic OAuth scope that authorizes reading private repository content (commits/PRs). This scope is read-only as used by the app: the connector never performs write operations.
+  - *`repo:read` and `pull_requests:read` are GitHub App / fine-grained PAT permission names, not classic OAuth scope names, so they must NOT be used.*
+  - Classic OAuth has no read-only scope for private repos; if public-repo-only access is ever sufficient, `public_repo` is the lower-privilege alternative.
 
 ## 3. Secrets Management
 - **Provider API Tokens:** Stored encrypted in the database using `pgcrypto` (or Supabase Vault) with AES-256-GCM.

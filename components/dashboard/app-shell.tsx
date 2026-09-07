@@ -10,6 +10,7 @@ import {
   HistoryIcon,
   LogOutIcon,
   MoonIcon,
+  PlusIcon,
   SearchIcon,
   ScrollTextIcon,
   SettingsIcon,
@@ -53,6 +54,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandLogo } from "@/components/shared/brand-logo";
+import { CreateWorkspaceDialog } from "@/components/shared/create-workspace-dialog";
 
 const NAV = [
   { label: "Projects", href: "/projects", icon: FolderIcon },
@@ -199,6 +201,8 @@ export function AppShell({
     router.push(`${pathname}?${params.toString()}`);
   }
 
+  const [createOpen, setCreateOpen] = React.useState(false);
+
   function toggleTheme() {
     const dark = document.documentElement.classList.toggle("dark");
     window.localStorage.setItem("veben-theme", dark ? "dark" : "light");
@@ -219,6 +223,27 @@ export function AppShell({
               onChange={changeWorkspace}
             />
           </div>
+          {workspaces.length > 0 ? (
+            <div className="px-2 pb-1">
+              <Button
+                variant="outline"
+                className="h-8 w-full justify-start gap-2"
+                onClick={() => setCreateOpen(true)}
+              >
+                <PlusIcon />
+                New workspace
+              </Button>
+              <CreateWorkspaceDialog
+                open={createOpen}
+                onOpenChange={setCreateOpen}
+                onCreated={(ws) =>
+                  setWorkspaces((prev) =>
+                    prev.some((w) => w.id === ws.id) ? prev : [...prev, ws],
+                  )
+                }
+              />
+            </div>
+          ) : null}
         </SidebarHeader>
         <SidebarContent>
           <AppNav />

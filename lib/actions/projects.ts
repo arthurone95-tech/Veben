@@ -42,6 +42,34 @@ export async function createProjectAction(input: {
   return { ok: true as const, project: { id: project.id, name: project.name } };
 }
 
+const UpdateProjectRepoSchema = z.object({
+  projectId: z.string().uuid(),
+  repoUrl: z.string().trim().url("Repository URL must be a valid URL.").max(500).optional().or(z.literal("")),
+});
+
+/** Set or clear a project's repository URL (docs/07 PATCH /projects/:id). */
+export async function updateProjectRepoAction(input: {
+  projectId: string;
+  repoUrl?: string;
+}) {
+  const userId = await requireUserId();
+  const parsed = UpdateProjectRepoSchema.safeParse(input);
+  if (!parsed.success) return { ok: false as const, error: parsed.error.issues[0]?.message ?? "Invalid input." };
+
+  const access = await getProjectWithAccess(userId, parsed.data.projectId);
+  if (!access) return { ok: false as const, error: "Project not found." };
+
+  const repoUrl = parsed.data.repoUrl?.trim() ? parsed.data.repoUrl.trim() : null;
+  await db
+    .update(projects)
+    .set({ repoUrl })
+    .where(eq(projects.id, parsed.data.projectId));
+
+  revalidatePath("/projects");
+  revalidatePath("/drift");
+  return { ok: true as const };
+}
+
 export async function listProjectsAction(workspaceId: string) {
   const userId = await requireUserId();
   const workspace = await getOwnedWorkspaceOrNull(userId, workspaceId);
