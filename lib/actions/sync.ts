@@ -5,11 +5,13 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { connectorCredentials, deviations, snapshots } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
-import { getOwnedWorkspaceOrNull, getProjectWithAccess } from "@/lib/db/access";
+import { getProjectWithAccess } from "@/lib/db/access";
+import { upsertCommits } from "@/lib/db/upserts";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
 import { githubConnector } from "@/lib/connectors/github";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
 import { decryptSecret } from "@/lib/connectors/credentials";
+import { friendlyProviderMessage } from "@/lib/connectors/errors";
 import { deviationScore } from "@/lib/ai/deviation";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 
@@ -30,10 +32,12 @@ export interface DriftView {
   latestScore: number | null;
   band: DeviationBand | null;
   thresholdExceeded: boolean;
+  latestDeviationId: string | null;
   history: DriftPoint[];
   commits: CommitRow[];
   blueprintVersion: number | null;
   blueprintContent: string | null;
+  githubConnected: boolean;
 }
 
 type SyncErrorCode =
@@ -44,46 +48,6 @@ type SyncErrorCode =
   | "no_key"
   | "no_data"
   | "github_error";
-
-/** Connection status for a workspace (docs/07 GET /api/connectors/status). */
-export async function getConnectionAction(workspaceId: string) {
-  const userId = await requireUserId();
-  const workspace = await getOwnedWorkspaceOrNull(userId, workspaceId);
-  if (!workspace) return { connected: false as const, provider: null, account: null, health: "unavailable" as const };
-
-  const creds = await db
-    .select()
-    .from(connectorCredentials)
-    .where(eq(connectorCredentials.workspaceId, workspaceId))
-    .limit(1);
-
-  if (!creds[0]) return { connected: false as const, provider: null, account: null, health: "unavailable" as const };
-
-  let account: { login: string; avatarUrl: string | null } | null = null;
-  let health: "ok" | "unavailable" = "unavailable";
-  try {
-    const token = await decryptSecret(creds[0].accessToken);
-    const user = await githubConnector.fetchUser!(token);
-    account = { login: user.login, avatarUrl: user.avatarUrl };
-    health = "ok";
-  } catch {
-    account = null;
-    health = "unavailable";
-  }
-
-  return { connected: true, provider: creds[0].provider, account, health };
-}
-
-/** Remove the stored GitHub credential for a workspace (design §3.6 Revoke). */
-export async function revokeConnectionAction(workspaceId: string) {
-  const userId = await requireUserId();
-  const workspace = await getOwnedWorkspaceOrNull(userId, workspaceId);
-  if (!workspace) return { ok: false as const, error: "Workspace not found." };
-
-  await db.delete(connectorCredentials).where(eq(connectorCredentials.workspaceId, workspaceId));
-  revalidatePath("/connections");
-  return { ok: true as const };
-}
 
 /**
  * Manual GitHub sync (docs/07 POST /api/connectors/github/sync):
@@ -123,9 +87,13 @@ export async function syncProjectAction(
   try {
     raw = await githubConnector.fetchData({ repo: repo.data, accessToken: token, perPage: 25 });
   } catch (err) {
-    return { ok: false, code: "github_error", error: err instanceof Error ? err.message : "GitHub request failed." };
+    return { ok: false, code: "github_error", error: friendlyProviderMessage(err, { provider: "github" }) };
   }
-  const { commits } = githubConnector.normalize(raw);
+  const normalized = githubConnector.normalize(raw);
+  const commits = normalized.commits ?? [];
+  // Persist normalized commits so As-Built's Recent Commits shows them
+  // immediately (previously they only lived inside the snapshot metadata).
+  await upsertCommits(projectId, commits);
 
   const score = deviationScore(blueprint.content, commits.map((c) => c.message));
   if (score === null) return { ok: false, code: "no_data", error: "No commit messages to compare." };
@@ -166,14 +134,21 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     latestScore: null,
     band: null,
     thresholdExceeded: false,
+    latestDeviationId: null,
     history: [],
     commits: [],
     blueprintVersion: null,
     blueprintContent: null,
+    githubConnected: false,
   };
   if (!access) return empty;
 
   const blueprint = await getLatestBlueprint(projectId);
+  const connectionRows = await db
+    .select({ provider: connectorCredentials.provider })
+    .from(connectorCredentials)
+    .where(eq(connectorCredentials.workspaceId, access.workspaceId));
+  const githubConnected = connectionRows.some((c) => c.provider === "github");
   const latestRows: LatestDeviationRow[] = await db
     .select({
       score: deviations.score,
@@ -197,6 +172,16 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     }));
 
   const latest = latestRows[0];
+  const latestDeviationRow = latest
+    ? (
+        await db
+          .select({ id: deviations.id })
+          .from(deviations)
+          .where(eq(deviations.snapshotId, latest.snapshotId))
+          .orderBy(desc(deviations.id))
+          .limit(1)
+      )[0]
+    : undefined;
   const latestSnapshot = latest
     ? await db.select().from(snapshots).where(eq(snapshots.id, latest.snapshotId)).limit(1)
     : [];
@@ -206,10 +191,12 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     latestScore: latest?.score ?? null,
     band: latest ? deviationBand(latest.score) : null,
     thresholdExceeded: latest?.thresholdExceeded ?? false,
+    latestDeviationId: latestDeviationRow?.id ?? null,
     history,
     commits,
     blueprintVersion: blueprint?.version ?? null,
     blueprintContent: blueprint?.content ?? null,
+    githubConnected,
   };
 }
 

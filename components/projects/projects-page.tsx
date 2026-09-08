@@ -63,8 +63,15 @@ export function ProjectsPage({
 }) {
   const router = useRouter();
   const [filter, setFilter] = React.useState(query);
+  // Local mirror so a saved repository URL (or create) updates the visible row
+  // immediately without waiting for a server refresh / reload.
+  const [rows, setRows] = React.useState<ProjectRow[]>(projects);
 
-  const visible = projects.filter((p) =>
+  React.useEffect(() => {
+    setRows(projects);
+  }, [projects]);
+
+  const visible = rows.filter((p) =>
     p.name.toLowerCase().includes(filter.toLowerCase()),
   );
 
@@ -157,6 +164,11 @@ export function ProjectsPage({
                           name={p.name}
                           repoUrl={p.repoUrl}
                           onDone={() => router.refresh()}
+                          onSaved={(repoUrl) =>
+                            setRows((prev) =>
+                              prev.map((r) => (r.id === p.id ? { ...r, repoUrl } : r)),
+                            )
+                          }
                         />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-center">
@@ -249,25 +261,32 @@ function ProjectNewContent({
   const [repoUrl, setRepoUrl] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const submittingRef = React.useRef(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setError(null);
-    const result = await createProjectAction({
-      workspaceId,
-      name,
-      repoUrl: repoUrl || undefined,
-    });
-    if (result.ok) {
-      onDone();
-      setOpen(false);
-      setName("");
-      setRepoUrl("");
-    } else {
-      setError(result.error);
+    try {
+      const result = await createProjectAction({
+        workspaceId,
+        name,
+        repoUrl: repoUrl || undefined,
+      });
+      if (result.ok) {
+        onDone();
+        setOpen(false);
+        setName("");
+        setRepoUrl("");
+      } else {
+        setError(result.error);
+      }
+    } finally {
+      submittingRef.current = false;
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   return (
@@ -326,11 +345,13 @@ function ProjectRepoDialog({
   name,
   repoUrl,
   onDone,
+  onSaved,
 }: {
   projectId: string;
   name: string;
   repoUrl: string | null;
   onDone: () => void;
+  onSaved: (repoUrl: string | null) => void;
 }) {
   const [open, setOpen] = React.useState(false);
   const [value, setValue] = React.useState(repoUrl ?? "");
@@ -346,7 +367,9 @@ function ProjectRepoDialog({
       repoUrl: value.trim() || undefined,
     });
     if (result.ok) {
+      const saved = value.trim() || null;
       setOpen(false);
+      onSaved(saved);
       onDone();
     } else {
       setError(result.error);

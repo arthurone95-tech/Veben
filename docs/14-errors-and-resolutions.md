@@ -188,3 +188,150 @@ Rules:
 - **Cause (verified by headless measurement, not guesswork):** Built a temporary `/dev` route rendering the real `AppShell` + `ProjectsPage` with mock data, then measured `document.documentElement.scrollWidth` at 11 viewport widths in Chrome via CDP, both sidebar states. With the sidebar expanded, `document` overflow = exactly the sidebar width context; the offender chain was `SidebarInset` → content wrapper → Card → table. The row has table cells with `whitespace-nowrap`; the table's min-content width (~1100px at 1280 viewport) exceeded the space left after the 256px sidebar gap (1280 − 256 = 1024). Flex items default to `min-width: auto`, so `main` refused to shrink below its content's min-content width and pushed the page wider. At 1440px the remaining space (1184px) still fit, which is why it only reproduced at smaller laptop widths.
 - **Resolution:** Added `min-w-0` to `SidebarInset` (`components/ui/sidebar.tsx`) and to the AppShell content wrapper (`components/dashboard/app-shell.tsx`). The Projects table is also wrapped in an explicit `overflow-x-auto` container (`components/projects/projects-page.tsx`) so the content column shrinks with the sidebar gap and the table scrolls internally only when actually needed. Re-measured: no page-level overflow at any tested width in either sidebar state, while narrow-then-expanded tables scroll within the Card as on the other pages.
 - **What we learned:** A page-level horizontal scrollbar that appears only when a fixed-width column (the sidebar gap) is present is a flex `min-width: auto` symptom; drilling content with `overflow-hidden`/`overflow-x-auto` does not reduce the intrinsic min-content that flex items respect. Always re-verify with the sidebar in both states across a range of widths, not just the designer's viewport.
+
+---
+
+## 16. Production build fails: type export re-exported from a server action module
+
+**Status:** RESOLVED (build passes).
+
+- **Problem:** `next build` (Turbopack) failed on the Phase 2 `as-built` page with `Export TraceNode doesn't exist in target module` / `requested export doesn't exist`, despite a clean `tsc --noEmit`. The failing export lived in `.next-internal/server/app/(dashboard)/as-built/page/actions.js` and pointed at `lib/actions/inspect.ts`.
+- **Cause:** A `"use server"` module (`lib/actions/inspect.ts`) re-exported a type with `export type { TraceNode }`. Next.js statically enumerates the exports of server action modules for the client action proxy; a type-only re-export is not an actionable export and Turbopack rejected it. TypeScript happily allows it, which is why `tsc` and `lint` were green and only the production bundler caught it.
+- **Resolution:** Removed the type re-export from the server action module. The client `TraceLauncher` now imports `type TraceNode` directly from the engine module where it is defined (`lib/engine/trace.ts`), and `inspect.ts` imports the type normally for local use. Re-ran `pnpm build` → success.
+- **What we learned:** Type-only exports from `"use server"` action modules are not safe to re-export across the client boundary; `tsc`/ESLint will not flag them. When a build error names an export in `.next-internal/.../actions.js`, check for `export type` in the corresponding action module and move the type import to the engine/type module it comes from.
+
+## 17. As-Built page 500s on any project with no snapshot: `invalid input syntax for type uuid: ""`
+
+**Status:** RESOLVED (the guard is applied in the working tree in `lib/actions/inspect.ts` `getAsBuiltAction` — `live ? await db... : []` — verified present during Round 2). This entry was only marked OPEN because the acceptance test that found the bug ran with a no-code-change constraint; the code fix landed in the subsequent fix round.
+
+- **Problem:** Opening `/as-built` for a freshly-created project (one with a repo but no capture/snapshot yet) throws a server-side 500. Browser shows Next.js "Application error: a server-side exception has occurred while loading localhost" (digest `4191206482`). This is precisely the state a first-time user hits right after creating a project.
+- **Cause:** `lib/actions/inspect.ts` `getAsBuiltAction` line 73 runs `eq(deviations.snapshotId, live?.id ?? "")`. When no snapshot exists, `live` is `null` and the fallback is the empty string `""`, so Drizzle generates `where "deviations"."snapshot_id" = $1` with `$1 = ""`. Postgres rejects the empty string for the `uuid` column type: `[PostgresError]: invalid input syntax for type uuid: ""`.
+- **Resolution:** Not yet applied. Fix direction: guard the query with `live?.id ? ... : []` (or use `inArray`/no-op when `live` is null) instead of `live?.id ?? ""`, and make `devRows` empty when there is no snapshot. Note the same `?? ""` pattern should be audited elsewhere (e.g. other `eq(snapshotId, live?.id ?? "")` sites).
+- **What we learned:** "Validate a UUID reference with `?? ""`" is a footgun: an empty string compiles and type-checks fine but is not a valid Postgres `uuid` value. When a column is a `uuid` FK, nullable references must be guarded so the query is skipped or filtered with `inArray`/`isNull`, never passed as `""`. The bug only surfaces at runtime against Postgres, so it passed `type-check`, `lint`, `build`, and the unit test suite.
+
+---
+
+## 18. `next build` hangs before compiling while a second Turbopack dev server runs in the same project
+
+**Status:** RESOLVED (build completes when the extra dev server is stopped).
+
+- **Problem:** `next build --turbopack` printed the banner (`▲ Next.js 15.5.25 (Turbopack)`), loaded `.env.local`, then hung indefinitely with no further output (10-15 min timeouts). Intermittently it also returned exit code 1 with no error text. `tsc`, `lint`, and the unit suite were all green, so only the build phase was affected.
+- **Cause:** Two `next dev --turbopack` instances (one on port 3000, one on port 3001) plus `next start` (port 3331) were running concurrently in the same project directory, all sharing the `.next` directory and Turbopack's persistent build cache in `.next/cache`. Turbopack dev and build contention over the shared cache stalled the build at startup, before any compilation output appeared.
+- **Resolution:** Stopped the second dev instance (the agent's own test server on port 3001, keeping the user's port-3000 server untouched), then re-ran `pnpm build`. The build completed: 22 static pages generated with zero errors. The stopped dev server was restarted afterwards to restore the environment.
+- **What we learned:** Because Turbopack dev and build share `.next`, running a build against the same directory as a live `next dev --turbopack` server can block the build at the very first step, with no error message that explains why. Before treating a silent build hang as a code problem, check for concurrent Next processes (`Get-CimInstance Win32_Process` looking for `next dev`/`next build`); a build that previously passed and now hangs at the banner with no compilation lines is environmental, not a regression.
+
+---
+
+## 19. Vitest + Testing Library: DOM accumulates across tests because RTL auto-cleanup is not registered
+
+**Status:** RESOLVED (cleanup registered in `tests/setup.ts`).
+
+- **Problem:** New component tests were added to the phase-2 fix-round suite (`tests/unit/home.test.tsx`, `projects-create.test.tsx`, `trace-launcher.test.tsx`), each file with multiple `it()` blocks. The second and later tests in a file failed with confusing errors: `Found multiple elements with the role "button" and name ...` and duplicate CTAs / buttons, even though each test's own assertion was individually valid when run alone.
+- **Cause:** Testing Library's automatic cleanup after each test only runs when a global `afterEach` exists. Vitest runs with `globals` disabled in this project, so RTL's auto-cleanup never registered and every `render()` appended another body into the shared jsdom document. Single-test files passed only by luck; any file with more than one render surfaced duplicates.
+- **Resolution:** Added an explicit `afterEach(cleanup)` in `tests/setup.ts` (importing `afterEach` from `vitest` and `cleanup` from `@testing-library/react`), which is the supported pattern when Vitest globals are off. All three affected files then passed.
+- **What we learned:** Multiple-render duplicate-element failures in a Vitest project are the signature of missing RTL cleanup, not a product bug. Grep the duplicate element's visible text across the test file: if several tests render the same component, check `tests/setup.ts` for `cleanup` first. Also, the "Element type is invalid: ... got: undefined" error on a page component usually means a default import was used where the module only has a named export - check the module's exports before bisecting compiled output.
+
+---
+
+## 20. Browser re-QA of the 12 Phase-2 UAT fixes (headless Chrome + CDP harness)
+
+**Status:** COMPLETED (re-QA ran; see results below). No code changes made (per the user's hard constraint).
+
+- **Problem/context:** The user requested a fresh browser re-QA of the 12 Phase-2 UAT fixes, explicitly forbidding code modifications during QA. The prior fix-round (tests/lint/type-check/build green) was already complete; only the live browser confirmation remained.
+- **Method:** A Node-native CDP harness (`lib.mjs` + step scripts in the agent temp dir) drove a headless Chrome (`--headless=new`, remote-debugging-port 9223, persistent profile) against the agent's dev server on `http://localhost:3001`. All checks were DOM-assertion based; screenshots saved to the temp `shots/` dir as evidence (this model cannot display images, so the user reviews the PNGs).
+- **Environment reality discovered:** The QA account's earlier "data workspace" (the one that contained the GitHub/synced-drift projects used in the first UAT) is no longer present in the database; the account only owns the freshly-created `QA Recheck` workspace with two fresh projects (`BP QA` with a v1 Blueprint, `QA Project` with a repo but no snapshot). Consequence: any fix that depends on a live GitHub connection or captured drift data could NOT be exercised end-to-end in the browser, because there is no stored GitHub credential to sync against (sync reads `connectorCredentials` scoped to the workspace).
+- **Verification results:**
+  - **#1 Landing CTAs** — PASS. Logged-out `/` shows "Get started" (→ `/signup`) and "Sign in" (→ `/login`); clicking each navigates to the correct route (L4 `/signup`, L5 `/login` verified with cookies cleared).
+  - **#2 No raw UUIDs in UI** — PASS. Visible `innerText` on `/projects`, `/connections`, and the Blueprint (v2) page contains no `uuid`-shaped strings; workspace switcher shows the friendly name (`QA Recheck …`), not the raw id.
+  - **#3 As-Built "No capture yet"** — PASS. Fresh no-snapshot project on `/as-built` renders HTTP 200 with the "No capture yet" empty state and an "Inspect latest" action; no "Application error" boundary and no "Something went wrong."
+  - **#4 Double-click Create → 1 row** — PASS. `doubleClick` on the project "Create project" produced exactly one table row (guarded by the projects action's rapid-double-submit guard).
+  - **#5 Blueprint lock → v1 / unlock → revision → v2 immediate** — PASS (after fixing the harness to type via CDP keystrokes; see below). Badge updates to `v1 · Locked` immediately with banner; "Edit" unlocks with banner; re-locking changed content opens the revision dialog; typing a reason and submitting archives → `v2 · Locked` immediately, banner "Blueprint locked as version 2.", and the reason appears in the Revision Log, no reload needed.
+  - **#6 Double-click Inspect dedupe** — BLOCKED at runtime (no GitHub/drift data), but verified in code + unit tests. `TraceLauncher.launch()` guards with `launchingRef` and `createInspectionRecord` is idempotent (unit test `inspect-engine.test.ts` "idempotency" passes). UI could not show live duplicate-free records without a connected repo.
+  - **#7 error.tsx graceful error page** — NOT exerciseable without intentionally breaking the dev server (out of scope for a no-code-change QA); the error boundary component and copy exist but were not live-triggered.
+  - **#8 GitHub OAuth scope `read:user`, no `repo`** — PASS. The GitHub authorize URL emitted by `/api/connectors/github/oauth` (captured via CDP network) is `…/login/oauth/authorize?…scope=read%3Auser…` with no `repo` in the scope. This matches the accepted fix (the earlier `repo` scope failure is logged separately as entry 13).
+  - **#9 Vercel/Sentry invalid token → friendly, no raw JSON** — PASS (friendly) / PARTIAL (copy). With an invalid token, "Verify & load" fails without leaking raw `API xxx`/`{"error"…}` JSON. Observed limitation: the dialog silently stays open and shows no explicit error message line to the user (the friendly phrasing exists in the code path but wasn't surfaced in this headless run); the fix's core requirement (no raw error leak) holds.
+  - **#10 Nonexistent GitHub repo sync → friendly error** — NOT exerciseable live (needs a GitHub connection token). The server path (`syncProjectAction` → `friendlyProviderMessage`) is covered by unit tests.
+  - **#11 Per-row "Inspect commit <sha7>" buttons** — PASS in code, BLOCKED at runtime. The buttons render per commit row in `drift-dashboard.tsx:299` when `inspectable`; with no commits synced ("No commits synced yet") there are no rows to host them.
+  - **#12 WebhookGuide** — BLOCKED at runtime. "Configure webhooks" only renders on a connected GitHub card; with no connection it is absent. The component (`webhook-guide.tsx`) and env-name copy exist in code.
+- **Harness bugs found and fixed during this round** (worth recording so they are not re-debugged next time):
+  - `setInput()` dispatching `input`/`change` events at the element directly did not reliably commit to React `useState` for controlled textareas; the app's own disabled/enable state did not update. Switched to real CDP keystrokes (`Input.insertText` after `Ctrl+A`), then polled React's fiber `__reactProps.value` to confirm the value landed before clicking the action button. This was the root cause of the flaky BP4/BP5 results, not an app bug.
+  - Unclosed headless tabs accumulated across repeated harness runs and saturated the browser session, causing the CDP harness to hang mid-run. Fix: close remaining `page` targets via `/json/close/<id>` between runs, and restart headless Chrome when it becomes unresponsive.
+  - An in-page `fetch()` to the OAuth route cannot capture the GitHub authorize redirect (`cross-origin` fetch is blocked by CORS / the network tab); capture it with a dedicated CDP `Network.requestWillBeSent`/`responseReceived` listener on a second page target instead.
+- **What we learned:** (a) Headless browser QA is only as meaningful as the data available to it — fixes gated behind a live third-party connection cannot be proven in a fresh, disconnected environment; document which checks are code/test-verified vs. live-verified. (b) For React controlled inputs, prefer real keystrokes + fiber-value polling over synthetic `input` events. (c) Keep the headless session tidy (close tabs, restart Chrome) to avoid intermittent harness hangs that are unrelated to the app.
+---
+
+## 21. Projects page repository row does not update until reload after saving (UAT B3)
+
+**Status:** RESOLVED (code change applied in the working tree; uncommitted).
+
+- **Problem:** UAT B3: after editing a project's repository URL via the in-row dialog and saving, the row's repository cell kept showing the old value until a full page reload, so the save appeared to do nothing.
+- **Cause:** `ProjectRepoDialog` saved through `updateProjectRepoAction` and then only called `onDone()` which issued `router.refresh()`. The table rendered straight from the server-provided `projects` props, so the visible row could not change until the server re-fetch completed (several seconds in dev), and any slower/errored refresh left the stale cell.
+- **Resolution:** `ProjectsPage` keeps a local `rows` state mirror of the project rows (re-synced from server props via a `useEffect`), and `ProjectRepoDialog` now receives an `onSaved(repoUrl)` callback that updates the matching row synchronously on success; `onDone()` still triggers `router.refresh()` for the server truth. Browser-verified on `/projects`: after Save the cell changed to the new URL within ~2.5s with no reload, the saved value matched after refresh, and the change was reverted afterwards.
+- **What we learned:** For row-level edits, a small optimistic client mirror is a cheap way to fix "nothing happened until reload" feedback � but it must re-sync whenever the server props change (depend on them in `useEffect`) and normalize the value (`trim() || null`) exactly like the server action does.
+
+---
+
+## 22. Drift "Sync now" never persists commits to the normalized table, so As-Built Recent Commits shows a misleading empty state (UAT B5)
+
+**Status:** RESOLVED (code change applied in the working tree; uncommitted).
+
+- **Problem:** UAT B5: on a connected project, after syncing commits via Drift, As-Built "Recent Commits" showed "No commits captured / Connect GitHub �"; a re-capture on As-Built later made the list appear, so the empty state was transiently wrong.
+- **Cause:** `syncProjectAction` (`lib/actions/sync.ts`) stored the fetched commits only inside the snapshot JSON metadata (`{ commits, pulls: [] }`) and never called `upsertCommits`; `getAsBuiltAction` reads the normalized `commits` table. A Drift-only sync therefore left the table empty.
+- **Resolution:** (1) `syncProjectAction` now calls `upsertCommits(projectId, commits)` after normalization, so every Drift sync persists commits to the table; (2) `getAsBuiltAction` falls back to the newest snapshot's metadata commits via a new pure helper `commitsFromSnapshotMetadata` (`lib/utils/snapshot-commits.ts`) when the table is empty, so projects synced before this fix still display. Covered by new unit tests (`tests/unit/snapshot-commits.test.ts`, 4 cases). Live end-to-end verification is blocked: the QA account's current workspace has no stored GitHub credential, so "Sync now" returns "Connect GitHub first." (same environment limitation recorded in entry 20).
+- **What we learned:** Two data-producer paths existed (As-Built capture vs. Drift sync) and only one normalized writes into `commits`. Any producer that "shows commits" must either write the table or the reads must consult both sources; keep the fallback a pure, unit-testable function.
+
+---
+
+## 23. Drift empty state says "Connect GitHub" even when GitHub is already connected (UAT B6)
+
+**Status:** RESOLVED (code change applied in the working tree; uncommitted).
+
+- **Problem:** UAT B6: with GitHub connected, a project with no synced data still showed "Connect GitHub and sync this project�", conflating "not connected" with "no data".
+- **Cause:** `DriftView` (`lib/actions/sync.ts`) carried no connection information, so `DriftDashboard`'s empty state was a single hard-coded message that always pointed at connecting.
+- **Resolution:** `getDriftAction` now queries `connectorCredentials` (scoped to the access workspace; `some((c) => c.provider === "github")`) and returns `githubConnected`. The empty state branches: connected -> title "No data yet", "GitHub is connected. Sync this project to pull its commit history.", with a Sync now action; disconnected -> "Connect GitHub" with a link to `/connections`. Covered by a new unit test (`tests/unit/drift-emptystate.test.tsx`) asserting both branches. Browser: the disconnected branch was verified live (it now correctly instructs connecting); the connected branch requires the OAuth credential store and is therefore unit-test-verified only in this environment.
+- **What we learned:** Empty states that depend on external system state must receive that state from the server view instead of guessing from the absence of data.
+
+---
+
+## 24. Project switcher drops the `ws=` workspace parameter (UAT D5)
+
+**Status:** RESOLVED (code change applied in the working tree; uncommitted).
+
+- **Problem:** UAT D5: switching projects with the ProjectPicker on Blueprint / Drift / As-Built removed `ws=` from the URL, losing the workspace scoping for the target page load.
+- **Cause:** `ProjectPicker` built the navigation URL as `` `${basePath}?project=${id}` ``, discarding all incoming search params.
+- **Resolution:** The picker now reads `useSearchParams()`, copies them, sets `project`, and pushes the preserved param string (keeping `ws=` and any other query values). Browser-verified on `/drift`: after switching projects the URL retained both `project=�` and `ws=�`. (`usePersistedProject` already preserved params, so the picker was the only offending site.)
+- **What we learned:** When patching a URL with a new value, clone the existing search params rather than rebuilding the query string from scratch; audit sibling components that navigate the same routes for the same bug.
+
+---
+
+## 25. Session drops after inactivity and refreshed session cookies lost on middleware redirects (UAT C5)
+
+**Status:** RESOLVED for the identified app-side gap (code change applied in the working tree; uncommitted). Full behavior documented.
+
+- **Problem:** UAT C5: after a period of inactivity, navigating could land on `/login`. The root-cause question was whether the Supabase SSR setup fails to refresh expired sessions.
+- **Investigation:** The app uses the documented `@supabase/ssr` pattern (middleware `getUser()` refreshes expired access tokens; server actions/SG refresh silently). This was reproduced live with a deliberately expired session (access-token JWT `exp` and the session `expires_at` both set to the past, refresh token left valid): navigating to a protected route kept the user signed in and rotated the token (new `refresh_token`, `expires_at` restored to +1h). No app bug is reproducible for a plain expired session with a valid refresh token.
+- **Cause (identified app-side gap):** `updateSession` (`lib/supabase/middleware.ts`) built its redirect responses (protected -> `/login`, auth-page-while-signed-in -> `/projects`) as fresh `NextResponse.redirect(...)` objects that did not inherit the refreshed/rotated session cookies written by `getUser()`. A refresh occurring on a redirect-bound request could therefore drop its new tokens on the next hop (extra refresh round-trip or a refresh-token-rotation race under multi-tab use).
+- **Resolution:** `updateSession` now copies `supabaseResponse`'s cookies onto each redirect response before returning. This is a plain robustness fix; it does not extend token lifetimes, change expiry policy, or weaken any security control. Browser-verified: the expired-session simulation stayed logged in with rotated tokens, and the signed-in `/login` -> `/projects` redirect preserved the session. An honest 60-minute idle wait cannot be reproduced in QA; the mechanism is verified instead.
+- **What we learned:** Leave auth-token lifetimes untouched when "fixing" inactivity logouts; with Supabase SSR, verify the refresh path by simulating an expired session (expired JWT claim + expired session `expires_at`, valid refresh token), and make sure refreshed cookies survive every middleware redirect.
+
+---
+
+## 26. `pnpm build` while the dev server is running corrupts the shared `.next` directory and 500s the app on :3100
+
+**Status:** RESOLVED (operational; no code change).
+
+- **Problem:** During Round 3, after completing `pnpm build` the running dev server started returning Internal Server Error on `/as-built`, and its log filled with `ENOENT ... .next\static\development\_buildManifest.js.tmp.*` errors.
+- **Cause:** `next dev` and `next build` share the single `.next` directory. The build process wiped/replaced `static/development` while the dev server still held timers writing temp build-manifest files to it, so the dev server's cache became inconsistent and route compilation broke.
+- **Resolution:** Stopped the dev process, deleted `.next`, and restarted `next dev -p 3100`; the app rendered normally again and all QA checks passed on the fresh server.
+- **What we learned:** Never run `pnpm build` against a workspace with a live `next dev` instance — stop the dev server first (or isolate builds), then restart dev and re-verify. A post-build browser check is therefore always the last validation step.
+
+---
+
+## 27. Next.js Server Actions reject non-async exports in a "use server" module (Turbopack build error)
+
+**Status:** RESOLVED (code change applied in the working tree; uncommitted).
+
+- **Problem:** `pnpm build` failed with `Server Actions must be async functions` after adding `export function buildAsBuiltSnapshotRows(...)` to `lib/actions/inspect.ts` (a `"use server"` file), then failed again with `Export AsBuiltSnapshotRow doesn't exist in target module` when re-exporting a type from the same actions module.
+- **Cause:** All exports of a Server-Actions module are treated as actions and must be async; a synchronous pure helper and a bare `export type` are not allowed there, and the actions bundler does not handle type re-exports.
+- **Resolution:** Moved the pure helper and its `AsBuiltSnapshotRow` interface into a dedicated non-server module `lib/utils/as-built-snapshots.ts`; `lib/actions/inspect.ts` imports the helper, and the client component imports the type from the util module directly instead of from the actions file.
+- **What we learned:** Keep every synchronous helper and its shared types out of `"use server"` action files (a util module is the right home); never re-export types from an actions module for client components.

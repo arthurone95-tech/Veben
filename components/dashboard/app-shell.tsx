@@ -60,13 +60,11 @@ const NAV = [
   { label: "Projects", href: "/projects", icon: FolderIcon },
   { label: "Blueprint", href: "/blueprint", icon: ScrollTextIcon },
   { label: "Drift", href: "/drift", icon: ActivityIcon },
+  { label: "As-Built", href: "/as-built", icon: BoxesIcon },
   { label: "Connections", href: "/connections", icon: CableIcon },
 ];
 
-const SOON_NAV = [
-  { label: "As-Built", icon: BoxesIcon },
-  { label: "History", icon: HistoryIcon },
-];
+const SOON_NAV = [{ label: "History", icon: HistoryIcon }];
 
 function AppNav() {
   const pathname = usePathname();
@@ -113,10 +111,11 @@ function WorkspaceSwitcher({
   value?: string | null;
   onChange: (value: string) => void;
 }) {
+  const current = workspaces.find((w) => w.id === value) ?? null;
   return (
-    <Select value={value ?? undefined} onValueChange={(v) => v && onChange(v)}>
+    <Select value={current ? value : undefined} onValueChange={(v) => v && onChange(v)}>
       <SelectTrigger className="w-full" aria-label="Switch workspace">
-        <SelectValue placeholder="Select workspace" />
+        <SelectValue placeholder="Select workspace">{current?.name}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {workspaces.map((w) => (
@@ -189,11 +188,18 @@ export function AppShell({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const wsParam = searchParams.get("ws");
   const [workspaces, setWorkspaces] = React.useState<{ id: string; name: string }[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = React.useState<string | null>(wsParam);
 
   React.useEffect(() => {
-    listWorkspacesAction().then((rows) => setWorkspaces(rows.map((r) => ({ id: r.id, name: r.name }))));
-  }, []);
+    listWorkspacesAction().then((rows) => {
+      const list = rows.map((r) => ({ id: r.id, name: r.name }));
+      setWorkspaces(list);
+      const active = list.some((w) => w.id === wsParam) ? wsParam : (list[0]?.id ?? null);
+      setActiveWorkspaceId(active);
+    });
+  }, [wsParam]);
 
   function changeWorkspace(value: string) {
     const params = new URLSearchParams(searchParams.toString());
@@ -219,7 +225,7 @@ export function AppShell({
           <div className="px-2 pb-1">
             <WorkspaceSwitcher
               workspaces={workspaces}
-              value={workspaceId ?? undefined}
+              value={activeWorkspaceId ?? workspaceId ?? null}
               onChange={changeWorkspace}
             />
           </div>

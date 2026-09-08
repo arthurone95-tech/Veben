@@ -8,19 +8,20 @@ import type {
   TokenResult,
 } from "../types";
 import { NormalizedShapeSchema, GitHubRepoUrlSchema } from "../schemas";
+import { ApiError } from "../errors";
 
 /**
  * GitHub Connector (docs/02 Module B, docs/07 §1, docs/08 §2).
  * The app only reads commit and PR data; it never performs write operations.
- * Classic OAuth has no read-only scope for private repos, so we request the
- * `repo` scope (the only classic scope that authorizes reading private repo
- * content). `repo:read` and `pull_requests:read` are GitHub App / fine-grained
- * PAT permission names and are NOT valid classic OAuth scope names.
+ * Veben only reads public repository data. Classic OAuth has no read-only
+ * scope for private repos (that would require broad `repo`, which contradicts
+ * the read-only principle), so we request the minimal scope `read:user`.
+ * Private-repo access is intentionally never granted.
  */
 const GITHUB_API = "https://api.github.com";
 const GITHUB_LOGIN = "https://github.com/login/oauth";
 
-export const GITHUB_SCOPES = ["repo"] as const;
+export const GITHUB_SCOPES = ["read:user"] as const;
 
 async function githubGet<T>(path: string, token: string): Promise<T> {
   const res = await fetch(`${GITHUB_API}${path}`, {
@@ -32,7 +33,7 @@ async function githubGet<T>(path: string, token: string): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`GitHub API ${res.status}: ${body.slice(0, 200)}`);
+    throw new ApiError(res.status, body);
   }
   return (await res.json()) as T;
 }
@@ -148,5 +149,27 @@ export const githubConnector: ConnectorInterface = {
     return NormalizedShapeSchema.parse({ commits, pulls });
   },
 };
+
+/** A file changed by a commit, with the diff excerpt (Code node of the trace). */
+export interface CommitFileInfo {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string | null;
+}
+
+/**
+ * Fetch a single commit's changed files (read-only; docs/07 §3). Used by the
+ * Inspect "Code" node. Patch excerpts are capped by the caller before storage.
+ */
+export async function fetchGitHubCommitDetail(
+  accessToken: string,
+  repo: { owner: string; repo: string },
+  sha: string,
+): Promise<CommitFileInfo[]> {
+  const res = await githubGet<{ files?: CommitFileInfo[] }>(`/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(sha)}`, accessToken);
+  return res.files ?? [];
+}
 
 export { GitHubRepoUrlSchema };

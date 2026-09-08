@@ -7,6 +7,7 @@ import {
   GitCommitIcon,
   RefreshCwIcon,
   Loader2Icon,
+  SearchCheckIcon,
   TrendingUpIcon,
 } from "lucide-react";
 import {
@@ -29,6 +30,8 @@ import { StatusBanner } from "@/components/shared/status-banner";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
+import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import { cn } from "cn";
 
 function alignBand(blueprint: string | null, message: string): "aligned" | "minor" | "major" | "none" {
   if (!blueprint) return "none";
@@ -127,8 +130,24 @@ export function DriftDashboard({
       <EmptyState
         key="commits"
         icon={<GitCommitIcon className="size-6" />}
-        title="No data yet"
-        description="Connect GitHub and sync this project to pull its commit history."
+        title={drift.githubConnected ? "No data yet" : "Connect GitHub"}
+        description={
+          drift.githubConnected
+            ? "GitHub is connected. Sync this project to pull its commit history."
+            : "Connect GitHub and sync this project to pull its commit history."
+        }
+        action={
+          drift.githubConnected ? (
+            <Button onClick={handleSync} disabled={syncing || drift.blueprintVersion === null}>
+              {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+              {syncing ? "Syncing…" : "Sync now"}
+            </Button>
+          ) : (
+            <Button nativeButton={false} render={<a href="/connections" />}>
+              Connect GitHub
+            </Button>
+          )
+        }
       />,
     );
   }
@@ -169,6 +188,15 @@ export function DriftDashboard({
               {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
               {syncing ? "Syncing…" : "Sync now"}
             </Button>
+            {drift.latestDeviationId ? (
+              <TraceLauncher
+                projectId={projectId}
+                deviationId={drift.latestDeviationId}
+                className={cn(drift.thresholdExceeded && "border-deviation/40 text-deviation")}
+              >
+                {drift.thresholdExceeded ? "Inspect major drift" : "Inspect deviation"}
+              </TraceLauncher>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -235,7 +263,7 @@ export function DriftDashboard({
           {drift.commits.length === 0 ? (
             <p className="text-sm text-muted-foreground">No commits synced yet.</p>
           ) : (
-            <CommitList rows={drift.commits} blueprint={drift.blueprintContent} />
+            <CommitList rows={drift.commits} blueprint={drift.blueprintContent} projectId={projectId} />
           )}
         </CardContent>
       </Card>
@@ -243,11 +271,20 @@ export function DriftDashboard({
   );
 }
 
-function CommitList({ rows, blueprint }: { rows: CommitRow[]; blueprint: string | null }) {
+function CommitList({
+  rows,
+  blueprint,
+  projectId,
+}: {
+  rows: CommitRow[];
+  blueprint: string | null;
+  projectId: string;
+}) {
   return (
     <ul className="divide-y divide-border">
       {rows.map((c) => {
         const band = alignBand(blueprint, c.message);
+        const inspectable = band !== "aligned" && band !== "none";
         return (
           <li key={c.sha ?? c.message} className="flex items-center gap-3 py-2.5">
             <span
@@ -268,6 +305,19 @@ function CommitList({ rows, blueprint }: { rows: CommitRow[]; blueprint: string 
             </span>
             <span className="min-w-0 flex-1 truncate text-sm">{c.message}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{c.author}</span>
+            {inspectable ? (
+              <span className="shrink-0">
+                <TraceLauncher
+                  projectId={projectId}
+                  commitSha={c.sha}
+                  size="icon-sm"
+                  variant="ghost"
+                  label={`Inspect commit ${c.sha.slice(0, 7)}`}
+                >
+                  <SearchCheckIcon />
+                </TraceLauncher>
+              </span>
+            ) : null}
           </li>
         );
       })}

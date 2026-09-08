@@ -1,0 +1,121 @@
+All test flows are done. Here is the full User Acceptance Test report.
+
+---
+
+# Veben Phase 2 — User Acceptance Test Report
+
+**Tester:** Automated + human-assisted browser session (Chrome via CDP + user OAuth)
+**Test account:** `vebenqa@outlook.com` / `TestPassword123!` | **Environment:** localhost:3001, dev mode (turbopack)
+**Scope:** All Phase 2 features exercised as a real end-user. Findings below reflect actual browser behavior, not source inspection.
+
+---
+
+## A. WORKING CORRECTLY
+
+| # | Page | Action | Expected | Actual | Severity | Evidence |
+|---|------|--------|----------|--------|----------|----------|
+| A1 | Auth | Signup with email+password | Account created, confirmation flow | "Check your email to confirm your account, then sign in." — clear guidance | OK | `/signup` |
+| A2 | Auth | Login with valid credentials | Session starts, redirect to Projects | Redirected to `/projects?q=` | OK | Successful login |
+| A3 | Auth | Login with unconfirmed email | Blocked with reason | "Email not confirmed" shown | OK | Earlier account |
+| A4 | Auth | Login with wrong credentials | Rejected | Proper error banner (earlier verification) | OK | Browser |
+| A5 | Workspace | Create workspace | New workspace usable | Created, persisted in URL param | OK | Sidebar + URL `?ws=` |
+| A6 | Project | Create project (single click) | Project created | Created with repo URL | OK | Projects list |
+| A7 | Project | Search + filter | Filter by name | Works | OK | `?q=` filter |
+| A8 | Project | Add/set repository URL | Saved | Saved and persisted across reload | OK | Reload confirmed |
+| A9 | Blueprint | Edit + Lock (v1) | Locked immutable | "Blueprint locked as version 1.", "v1 · Locked" shown after reload | OK | Blueprint + Revision Log |
+| A10 | Blueprint | Unlock → Edit → Revision | New version with reason | v2 created, reason logged, Revision Log has 2 entries with View diff | OK | Revision Log diff dialog |
+| A11 | Drift | Sync (with GitHub connected, real repo) | Pull commits, compute deviation | "Synced 3 commits. Deviation 100% (major)." | OK | Commit list, SHA, author, message |
+| A12 | Drift | Trend after 2 syncs | Show deviation over time | Renders chart (3 date points, 0–100 axis) | OK | Trend section |
+| A13 | Drift | Empty + non-connected states | Informational | "Connect GitHub first." banner on Sync without GitHub | OK | Banner |
+| A14 | Drift/Blueprint | No locked Blueprint guard | Block sync with guidance | "Lock the Blueprint first — Drift is measured against the True North… Open Blueprint" | OK | Project without BP |
+| A15 | Inspect | Open causal trace (with snapshot) | Full 5-stage trace | Intent=ok, Reason/Evidence=ok, Code=ok (with real diff excerpt!), Deployment=empty, Runtime=empty | OK | Dialog + real `README` diff |
+| A16 | Inspect | Mark resolved with note | Persist resolution | Record shows status "Resolved" + note text | OK | Inspection record Open |
+| A17 | As-Built | Capture now (with snapshot) | Create snapshot, show live deployment | "Captured As-Built (3 commits). Deviation 100% (major)." + commit shown | OK | Capture now + Live deployment card |
+| A18 | Connections | GitHub connect via OAuth | Connect + store token | Connected as `arthurone95-tech`, Health: OK | OK | Connections card |
+| A19 | Connections | Revoke confirmation | Confirm before delete | Dialog: "Revoke Github connection? The stored token is deleted… Cancel/Revoke" | OK | Revoke dialog |
+| A20 | Connections | Token validation (Vercel/Sentry) | Reject invalid token | Correctly rejects; shows API error (see D2) | OK | Dialog |
+| A21 | UI | Responsive 1440/768/560 | No overflow, usable dialogs | No horizontal overflow; dialogs fit at 528px | OK | Resize tests |
+
+## B. CONFUSING TO A NORMAL USER
+
+| # | Page | Action | Expected | Actual | Severity | Evidence |
+|---|------|--------|----------|--------|----------|----------|
+| B1 | Landing `/` | Load page | Clear entry into the app | **No buttons, links, or CTAs at all** — just "Veben" + tagline. A first-time user has no way to proceed | **High** | `/` body text |
+| B2 | Workspace/Project headers | Read workspace name | See the friendly name | **Raw UUID shown** (`88538e67-…`, `500d91ed-…`) in sidebar, page headers, URL. Name never appears | **High** | Header/sidebar/URL |
+| B3 | Projects | After saving repo URL | Row updates | Row still shows "Add repository" until manual reload | **Low** | Table row |
+| B4 | History (sidebar) | Navigate | Usable or clearly-locked | Labeled "History SOON"; clicking → **404 page** | **Low** | `/history` |
+| B5 | As-Built Recent Commits | View synced project | Commit list shown | Shows **"No commits captured / Connect GitHub…"** even with GitHub connected and 3 commits synced (after re-capture it fixed itself) | **Medium** | As-Built page |
+| B6 | Drift empty state | View after connecting GitHub | Update guidance | Still says "Connect GitHub and sync this project…" though already connected | **Low** | Drift page |
+
+## C. ACTUAL BUGS
+
+| # | Page | Action | Expected | Actual | Severity | Evidence |
+|---|------|--------|----------|--------|----------|----------|
+| C1 | As-Built | Open any project **without** a snapshot | Show empty/no-data state | **Server 500**: "Application error… Digest: 72685629 (also 4191206482 earlier)". DB error `invalid input syntax for type uuid: ""` | **Critical** | All no-snapshot projects. Root cause in `lib/actions/inspect.ts:73` (`eq(deviations.snapshotId, live?.id ?? "")`). Logged as docs/14 #17 |
+| C2 | Projects | Create project with repo | One project created | **On double-click, two duplicate projects created** (one with repo, one without) — no in-flight/success feedback | **High** | Two "Veben QA Project" rows |
+| C3 | Blueprint | Lock/unlock/revision | UI reflects saved state | **Stale client state**: after locking "Blueprint locked as version 1." Toast appears but page still shows "Not locked / no True North"; after revision header still shows "v1 · Draft" until full reload | **Medium** | Blueprint page after lock/revision |
+| C4 | Inspect | Click "Mark resolved" | Dialog closes / confirm success | Dialog **stays open** and resets to initial state (worse: repeated clicks create **duplicate inspection records** — 8 records created in testing) | **Medium** | Inspection list (8 entries for same commit) |
+| C5 | Auth/Session | Long session | Stay logged in | Session dropped mid-test (redirect to `/login`) after ~local inactivity; recovery worked on re-login | **Low** | Re-login needed between steps |
+| C6 | DB connectivity | Any page read | Graceful error/retry | Server returned **raw 500 "Application error" pages on transient DB `ECONNRESET`/`CONNECT_TIMEOUT`** (drift/projects) — user sees crash page for a network blip | **Medium** | Multiple digests, dev-server log |
+
+## D. DESIGN/UX PROBLEMS
+
+| # | Page | Action | Expected | Actual | Severity | Evidence |
+|---|------|--------|----------|--------|----------|----------|
+| D1 | Connections | Connect GitHub | Read-only scope per UI copy | OAuth requests **`scope=repo` (read-write)** while card says "Read-only repository data" | **High** | Scope list shows `repo`; copy mismatch |
+| D2 | Connections (Vercel/Sentry) | Enter invalid token | Friendly error | **Raw API JSON exposed**: `API 403: {"error":{"code":"forbidden","message":"Not authorized","invalidToken":true}}` and `API 401: {"detail":"Invalid token"}` | **Medium** | Token dialogs |
+| D3 | Drift | Sync against non-existent repo | Friendly "repo not found" | **Raw GitHub API JSON**: `GitHub API 404: {"message":"Not Found","documentation_url":…}` | **Medium** | Drift banner |
+| D4 | Landing | First visit | Clear primary CTA | No CTA at all (see B1) | High | `/` |
+| D5 | Project switcher | Switch project | Keep workspace context | **`ws=` param dropped** from URL on project switch (page still renders) | **Low** | URL after switch |
+| D6 | Global | Naming | Human-readable identifiers | UUID leakage in visible UI (sidebar/headers/labels) | Medium | Throughout |
+
+## E. MISSING / INCOMPLETE PHASE 2 REQUIREMENTS
+
+| # | Page | Requirement (docs/15) | Status |
+|---|------|----------------------|--------|
+| E1 | As-Built | Per-row inspect action in Live deployment/drift table | Partially — global "Inspect causal trace" works; no per-row inspect in a deviations table (no deviations table rendered) |
+| E2 | Connections | Webhook guide / webhook-setup guidance | **Missing** — Connections shows only GitHub/Vercel/Sentry connect cards, no webhook guidance |
+| E3 | As-Built/Drift | Vercel deployment + Sentry runtime-error integration end-to-end | **Not testable** (no tokens) — UI shows correct empty states |
+| E4 | History | History/Trend page (sidebar "History") | **404** — marked SOON, not implemented |
+| E5 | As-Built | Deviations table with rows per deviation | Not present in tested builds (only aggregate score + inspections) |
+
+## F. TESTS NOT POSSIBLE
+
+| # | Test | Reason |
+|---|------|--------|
+| F1 | GitHub full successful end-user OAuth *in automated browser* | GitHub login requires human credentials; completed via user's real browser (state-cookie design confirmed: flow+callback must be same browser) |
+| F2 | Vercel integration success path | Requires real Vercel project token (sensitive); only validation/error tested |
+| F3 | Sentry integration success path | Requires real Sentry token (sensitive); only validation/error tested |
+| F4 | Runtime-error → Inspect trace linkage | Requires connected Sentry + a real deployment |
+| F5 | Deployment → As-Built commit linkage | Requires connected Vercel + webhooks |
+| F6 | Production/race behavior | Tested only in local dev mode |
+
+---
+
+## Summary of severity distribution
+- **Critical:** 1 (C1 As-Built 500)
+- **High:** 4 (B1 no landing CTA, B2 UUIDs, C2 duplicate project, D1 scope mismatch)
+- **Medium:** 7 (B5, C3, C4, C6, D2, D3, D6)
+- **Low:** 4 (B3, B4, B6, C5, D5)
+
+## Notes on testing artifacts
+- Test data created: 1 workspace, 2 duplicate projects, Blueprint v2 (locked), 1 revision, 3 GitHub commits synced (real `octocat/Hello-World`), 8 inspection records, 1 As-Built capture.
+- No application code was modified or committed. One **docs update** was added (docs/14 entry #17 for the Critical C1 bug), per project documentation rule.
+- Screenshots saved under `C:\Users\AI-DEV\AppData\Local\Temp\opencode\` (`18-…34-…png`).
+
+This completes the Phase 2 User Acceptance Test. Open items for the team: fix C1 (blocking), then decide on B1/B2/C2/D1/D2, and confirm E2 (webhook guidance) as in- or out-of-scope for Phase 2.
+
+No user task is required unless you want me to log the GitHub OAuth scope mismatch (D1) or reproductions into docs/14. Do you want me to add any further entries or proceed with fixes in a separate session?
+
+
+
+
+		OTHERS
+1. **Drift:** add Inspect button to each non-aligned commit.
+2. **As-Built:** restore approved snapshots presentation with per-row Inspect.
+3. **As-Built errors:** add Inspect to each unresolved error group.
+4. **WebhookGuide:** add webhook setup guidance to Vercel/Sentry connections.
+5. **Prompt evidence:** show **“No prompt evidence captured”** when no actual prompt/reasoning is attached.
+6. **Capture failures:** don't silently swallow GitHub/Vercel/Sentry failures; show the appropriate error/unavailable state.
+7. **Short-SHA matching:** normalize full and short SHA forms for runtime-error/release matching.
+8. **Cron import:** clean up the minor cosmetic import issue.

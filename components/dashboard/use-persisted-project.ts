@@ -17,7 +17,7 @@ export function usePersistedProject({
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
-  basePath: "/blueprint" | "/drift";
+  basePath: "/blueprint" | "/drift" | "/as-built";
 }) {
   const router = useRouter();
 

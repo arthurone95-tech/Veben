@@ -29,17 +29,27 @@ export interface FetchParams {
   repo?: { owner: string; repo: string };
   accessToken: string;
   perPage?: number;
+  /** Vercel target project/team for deployments. */
+  teamId?: string;
+  projectId?: string;
+  /** Sentry org/project scope for error groups. */
+  org?: string;
+  project?: string;
 }
 
 export interface RawData {
-  commits: unknown[];
-  pulls: unknown[];
+  commits?: unknown[];
+  pulls?: unknown[];
+  deployments?: unknown[];
+  errorGroups?: unknown[];
 }
 
 /** The standardized, Zod-validated output of a connector (docs/07 §3). */
 export interface NormalizedShape {
-  commits: NormalizedCommit[];
+  commits?: NormalizedCommit[];
   pulls?: NormalizedPull[];
+  deployments?: NormalizedDeployment[];
+  errorGroups?: NormalizedErrorGroup[];
 }
 
 export interface NormalizedCommit {
@@ -64,6 +74,30 @@ export interface NormalizedPull {
   author: string;
   repo: string;
   raw_url: string;
+}
+
+/** Normalized Vercel deployment (Phase 2 As-Built). */
+export interface NormalizedDeployment {
+  id: string;
+  state: string;
+  environment: string;
+  url: string;
+  commitSha: string;
+  createdAt: Date;
+  meta?: Record<string, unknown>;
+}
+
+/** Normalized Sentry error group (Phase 2 Runtime Error). */
+export interface NormalizedErrorGroup {
+  id: string;
+  title: string;
+  level: string;
+  eventCount: number;
+  release: string | null;
+  status: string;
+  permalink: string;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
 }
 
 export interface ConnectorInterface {

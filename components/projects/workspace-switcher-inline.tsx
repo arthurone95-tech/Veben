@@ -18,10 +18,11 @@ export function WorkspaceSwitcherInline({
   value: string | null;
   onChange: (id: string) => void;
 }) {
+  const current = workspaces.find((w) => w.id === value) ?? null;
   return (
-    <Select value={value ?? undefined} onValueChange={(v) => v && onChange(v)}>
+    <Select value={current ? value : undefined} onValueChange={(v) => v && onChange(v)}>
       <SelectTrigger className="w-52" aria-label="Switch workspace">
-        <SelectValue placeholder="Select workspace" />
+        <SelectValue placeholder="Select workspace">{current?.name}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {workspaces.map((w) => (

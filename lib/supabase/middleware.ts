@@ -34,18 +34,25 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/projects") ||
     pathname.startsWith("/blueprint") ||
     pathname.startsWith("/drift") ||
+    pathname.startsWith("/as-built") ||
     pathname.startsWith("/connections") ||
     pathname.startsWith("/api/connectors");
 
   if (isProtected && !user) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    return NextResponse.redirect(url);
+    const response = NextResponse.redirect(url);
+    // Carry over any refreshed/rotated session cookies so a recovery or
+    // refresh performed by getUser() is not dropped on the redirect.
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
   }
   if (isAuthPage && user) {
     const url = request.nextUrl.clone();
     url.pathname = "/projects";
-    return NextResponse.redirect(url);
+    const response = NextResponse.redirect(url);
+    supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
+    return response;
   }
 
   return supabaseResponse;

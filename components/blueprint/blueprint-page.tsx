@@ -17,6 +17,7 @@ import {
   FileTextIcon,
 } from "lucide-react";
 import {
+  getBlueprintAction,
   lockBlueprintAction,
   unlockBlueprintAction,
   type BlueprintRevision,
@@ -59,8 +60,8 @@ const TOOLBAR = [
 export function BlueprintPage({
   projects,
   projectId,
-  blueprint,
-  revisions,
+  blueprint: serverBlueprint,
+  revisions: serverRevisions,
   hasWorkspace,
 }: {
   projects: { id: string; name: string }[];
@@ -71,6 +72,15 @@ export function BlueprintPage({
 }) {
   const router = useRouter();
   usePersistedProject({ projects, projectId, basePath: "/blueprint" });
+  // Server data is mirrored into local state so mutations reflect immediately
+  // instead of waiting on a router refresh / remount (fixes stale header,
+  // badge, editor mode and Revision Log after lock / unlock / revision).
+  const [view, setView] = React.useState({ blueprint: serverBlueprint, revisions: serverRevisions });
+  React.useEffect(() => {
+    setView({ blueprint: serverBlueprint, revisions: serverRevisions });
+  }, [serverBlueprint, serverRevisions]);
+  const blueprint = view.blueprint;
+  const revisions = view.revisions;
   const [content, setContent] = React.useState(blueprint?.content ?? "");
   const [mode, setMode] = React.useState<"preview" | "raw">("preview");
   const [editing, setEditing] = React.useState(!blueprint?.isLocked);
@@ -111,6 +121,11 @@ export function BlueprintPage({
   }
   const pid = projectId;
 
+  async function refreshView() {
+    const data = await getBlueprintAction(pid);
+    if (data) setView(data);
+  }
+
   function applyToolbar(recipe: (typeof TOOLBAR)[number]) {
     const el = textareaRef.current;
     const start = el?.selectionStart ?? content.length;
@@ -134,6 +149,7 @@ export function BlueprintPage({
       setBanner({ tone: "success", text: `Blueprint locked as version ${result.version}.` });
       setRevisionOpen(false);
       setReason("");
+      await refreshView();
       router.refresh();
     } else {
       if (result.code === "reason_required") {
@@ -160,6 +176,8 @@ export function BlueprintPage({
     if (result.ok) {
       setEditing(true);
       setBanner({ tone: "success", text: "Blueprint unlocked for editing." });
+      await refreshView();
+      router.refresh();
     } else {
       setBanner({ tone: "error", text: result.error });
     }

@@ -6,6 +6,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -68,13 +69,95 @@ export const snapshots = pgTable("snapshots", {
   capturedAt: timestamp("captured_at").defaultNow().notNull(),
 });
 
+/** Normalized commit metadata for a project (Phase 2 As-Built / Inspect). */
+export const commits = pgTable(
+  "commits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    sha: text("sha").notNull(),
+    message: text("message").notNull(),
+    author: text("author").notNull(),
+    committedAt: timestamp("committed_at").notNull(),
+    branch: text("branch").notNull(),
+    changedFiles: text("changed_files").array(),
+    rawUrl: text("raw_url"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("commits_project_sha_idx").on(t.projectId, t.sha)],
+);
+
+/** Normalized Vercel deployments for a project (Phase 2 As-Built). */
+export const deployments = pgTable(
+  "deployments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    externalId: text("external_id").notNull(),
+    state: text("state").notNull(),
+    environment: text("environment"),
+    url: text("url"),
+    commitSha: text("commit_sha"),
+    deployedAt: timestamp("deployed_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("deployments_project_external_idx").on(t.projectId, t.externalId)],
+);
+
+/** Normalized Sentry error groups for a project (Phase 2 Runtime Error). */
+export const errorGroups = pgTable(
+  "error_groups",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    externalId: text("external_id").notNull(),
+    title: text("title").notNull(),
+    level: text("level"),
+    eventCount: integer("event_count").notNull().default(0),
+    release: text("release"),
+    status: text("status"),
+    permalink: text("permalink"),
+    firstSeenAt: timestamp("first_seen_at"),
+    lastSeenAt: timestamp("last_seen_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("error_groups_project_external_idx").on(t.projectId, t.externalId)],
+);
+
+/** Ledger of received provider webhooks (audit + idempotency, Phase 2). */
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    provider: text("provider").notNull(),
+    eventType: text("event_type").notNull(),
+    externalId: text("external_id").notNull(),
+    payload: jsonb("payload"),
+    status: text("status").notNull().default("received"),
+    error: text("error"),
+    processedAt: timestamp("processed_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("webhook_events_provider_external_idx").on(t.provider, t.externalId)],
+);
+
 export const inspections = pgTable("inspections", {
   id: uuid("id").defaultRandom().primaryKey(),
-  deviationId: uuid("deviation_id")
-    .notNull()
-    .references(() => deviations.id),
+  deviationId: uuid("deviation_id").references(() => deviations.id),
+  projectId: uuid("project_id").references(() => projects.id),
+  commitSha: text("commit_sha"),
+  source: text("source").notNull().default("drift"),
   traceGraph: jsonb("trace_graph"),
   resolved: boolean("resolved").notNull().default(false),
+  resolvedReason: text("resolved_reason"),
+  resolvedAt: timestamp("resolved_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const deviations = pgTable("deviations", {
@@ -95,4 +178,5 @@ export const connectorCredentials = pgTable("connector_credentials", {
   provider: text("provider").notNull(),
   accessToken: text("access_token").notNull(),
   refreshToken: text("refresh_token"),
+  config: jsonb("config"),
 });

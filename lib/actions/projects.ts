@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { eq, desc } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { deviations, projects, snapshots } from "@/lib/db/schema";
@@ -16,6 +16,14 @@ const CreateProjectSchema = z.object({
   repoUrl: z.string().trim().url("Repository URL must be a valid URL.").max(500).optional().or(z.literal("")),
 });
 
+/**
+ * In-process idempotency window: a second create for the same workspace+name
+ * inside the window returns the just-created project instead of inserting a
+ * duplicate row (guards rapid double-submit / double-click).
+ */
+const projectCreateWindow = new Map<string, { at: number }>();
+const DEDUPE_WINDOW_MS = 5000;
+
 export async function createProjectAction(input: {
   workspaceId: string;
   name: string;
@@ -28,15 +36,32 @@ export async function createProjectAction(input: {
   const workspace = await getOwnedWorkspaceOrNull(userId, parsed.data.workspaceId);
   if (!workspace) return { ok: false as const, error: "Workspace not found." };
 
+  const name = parsed.data.name.trim();
+  const dedupeKey = `${parsed.data.workspaceId}:${name.toLowerCase()}`;
+  const recent = projectCreateWindow.get(dedupeKey);
+  if (recent && Date.now() - recent.at < DEDUPE_WINDOW_MS) {
+    const existing = (
+      await db
+        .select()
+        .from(projects)
+        .where(and(eq(projects.workspaceId, parsed.data.workspaceId), eq(projects.name, name)))
+        .limit(1)
+    )[0];
+    if (existing) {
+      return { ok: true as const, project: { id: existing.id, name: existing.name } };
+    }
+  }
+
   const [project] = await db
     .insert(projects)
     .values({
       workspaceId: parsed.data.workspaceId,
-      name: parsed.data.name,
+      name,
       repoUrl: parsed.data.repoUrl?.trim() ? parsed.data.repoUrl.trim() : null,
     })
     .returning();
 
+  projectCreateWindow.set(dedupeKey, { at: Date.now() });
   revalidatePath("/projects");
   revalidatePath("/blueprint");
   return { ok: true as const, project: { id: project.id, name: project.name } };

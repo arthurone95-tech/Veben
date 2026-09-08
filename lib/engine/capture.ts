@@ -1,0 +1,238 @@
+/**
+ * As-Built capture engine (Phase 2, docs/15 §3.2).
+ * Pulls the latest state of a project — GitHub commits, Vercel deployments,
+ * Sentry error groups — persists them, and records an As-Built snapshot with
+ * an optional Deviation against the current Blueprint.
+ *
+ * Provider failure policy (Round 3):
+ *  - GitHub is the base of an As-Built capture. If it cannot be obtained the
+ *    capture FAILS and no snapshot is recorded — never a fake "0 commits" win.
+ *  - Vercel and Sentry are enrichments. If they fail, the successful data is
+ *    preserved and the result is flagged PARTIAL with the unavailable
+ *    providers listed. Failures are never silently swallowed.
+ *
+ * This module has NO authorization checks; every caller (server actions,
+ * webhooks, cron) is responsible for scoping and verification.
+ */
+
+import { desc, eq } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { connectorCredentials, deviations, projects, snapshots } from "@/lib/db/schema";
+import { decryptSecret } from "@/lib/connectors/credentials";
+import { githubConnector, fetchGitHubCommitDetail } from "@/lib/connectors/github";
+import { vercelConnector } from "@/lib/connectors/vercel";
+import { sentryConnector } from "@/lib/connectors/sentry";
+import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
+import { friendlyProviderMessage } from "@/lib/connectors/errors";
+import { upsertCommits, upsertDeployments, upsertErrorGroups } from "@/lib/db/upserts";
+import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
+import { deviationScore } from "@/lib/ai/deviation";
+import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
+import { shaMatches } from "@/lib/utils/sha-match";
+import type { NormalizedCommit, NormalizedDeployment, NormalizedErrorGroup } from "@/lib/connectors/schemas";
+
+export interface CaptureResult {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  snapshotId?: string;
+  commitSha?: string;
+  deploymentId?: string | null;
+  deviation?: number | null;
+  deviationId?: string | null;
+  band?: DeviationBand | null;
+  commits?: number;
+  /** True when some providers succeeded and at least one enrichment failed. */
+  partial?: boolean;
+  /** Provider labels whose data could not be obtained (Vercel / Sentry). */
+  unavailable?: string[];
+}
+
+type FailedCapture = { ok: false; code: CaptureResult["code"]; error: string };
+
+type Provider = "github" | "vercel" | "sentry";
+
+interface ProviderToken {
+  token: string;
+  config: Record<string, unknown> | null;
+  decryptError: boolean;
+}
+
+async function getProviderTokens(workspaceId: string): Promise<Partial<Record<Provider, ProviderToken>>> {
+  const rows = await db
+    .select()
+    .from(connectorCredentials)
+    .where(eq(connectorCredentials.workspaceId, workspaceId));
+  const out: Partial<Record<Provider, ProviderToken>> = {};
+  for (const row of rows) {
+    const provider = row.provider as Provider;
+    try {
+      out[provider] = {
+        token: await decryptSecret(row.accessToken),
+        config: (row.config as Record<string, unknown> | null) ?? null,
+        decryptError: false,
+      };
+    } catch {
+      out[provider] = { token: "", config: (row.config as Record<string, unknown> | null) ?? null, decryptError: true };
+    }
+  }
+  return out;
+}
+
+const DETAIL_FETCH_LIMIT = 5;
+
+export async function captureProjectSnapshot(projectId: string): Promise<CaptureResult | FailedCapture> {
+  const project = (await db.select().from(projects).where(eq(projects.id, projectId)).limit(1))[0];
+  if (!project) return { ok: false, code: "no_project", error: "Project not found." };
+
+  const blueprint = await getLatestBlueprint(projectId);
+  const tokens = await getProviderTokens(project.workspaceId);
+
+  const repo = project.repoUrl ? GitHubRepoUrlSchema.safeParse(project.repoUrl) : null;
+  const repoParsed = repo?.success ? repo.data : null;
+  if (!repoParsed) {
+    return { ok: false, code: "no_repo", error: "This project has no repository URL." };
+  }
+
+  // GitHub: the required base of an As-Built capture. No commits -> no capture.
+  if (!tokens.github) return { ok: false, code: "not_connected", error: "Connect GitHub first." };
+  if (tokens.github.decryptError) {
+    return { ok: false, code: "no_key", error: "Credentials encryption key is not configured." };
+  }
+
+  let commitRows: NormalizedCommit[] = [];
+  try {
+    const raw = await githubConnector.fetchData({ repo: repoParsed, accessToken: tokens.github.token, perPage: 25 });
+    const normalized = githubConnector.normalize(raw);
+    commitRows = normalized.commits ?? [];
+
+    const detailResults = await Promise.allSettled(
+      commitRows.slice(0, DETAIL_FETCH_LIMIT).map(async (c) => {
+        const files = await fetchGitHubCommitDetail(tokens.github!.token, repoParsed, c.sha);
+        return { sha: c.sha, files: files.map((f) => f.filename) };
+      }),
+    );
+    const filesBySha = new Map(
+      detailResults
+        .filter((r) => r.status === "fulfilled")
+        .map((r) => [(r as PromiseFulfilledResult<{ sha: string; files: string[] }>).value.sha, (r as PromiseFulfilledResult<{ sha: string; files: string[] }>).value.files]),
+    );
+    commitRows = commitRows.map((c) => ({
+      ...c,
+      changed_files: filesBySha.get(c.sha) ?? c.changed_files,
+    }));
+
+    await upsertCommits(projectId, commitRows);
+  } catch (err) {
+    // Total failure: never record a snapshot that looks like a successful
+    // capture when the GitHub data (the base of As-Built) was not obtained.
+    return { ok: false, code: "github_error", error: friendlyProviderMessage(err, { provider: "github" }) };
+  }
+
+  const unavailable: string[] = [];
+
+  // Vercel: enrichment. Keep successful data when it fails, flag partial.
+  let deploymentRows: NormalizedDeployment[] = [];
+  let liveDeployment: NormalizedDeployment | null = null;
+  if (tokens.vercel?.token && !tokens.vercel.decryptError) {
+    const cfg = tokens.vercel.config ?? {};
+    const teamId = typeof cfg.teamId === "string" ? cfg.teamId : undefined;
+    const projectIdCfg = typeof cfg.projectId === "string" ? cfg.projectId : undefined;
+    try {
+      const raw = await vercelConnector.fetchData({ accessToken: tokens.vercel.token, teamId, projectId: projectIdCfg, perPage: 20 });
+      deploymentRows = vercelConnector.normalize(raw).deployments ?? [];
+      await upsertDeployments(projectId, deploymentRows);
+      const prod = deploymentRows
+        .filter((d) => d.environment === "production" && d.state === "READY")
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      liveDeployment = prod[0] ?? null;
+    } catch {
+      unavailable.push("Vercel");
+    }
+  } else if (tokens.vercel?.decryptError) {
+    unavailable.push("Vercel");
+  }
+
+  // Sentry: enrichment. Keep successful data when it fails, flag partial.
+  let errorRows: NormalizedErrorGroup[] = [];
+  if (tokens.sentry?.token && !tokens.sentry.decryptError) {
+    const cfg = tokens.sentry.config ?? {};
+    const org = typeof cfg.org === "string" ? cfg.org : undefined;
+    const projectCfg = typeof cfg.project === "string" ? cfg.project : undefined;
+    if (org && projectCfg) {
+      try {
+        const raw = await sentryConnector.fetchData({ accessToken: tokens.sentry.token, org, project: projectCfg });
+        errorRows = sentryConnector.normalize(raw).errorGroups ?? [];
+        await upsertErrorGroups(projectId, errorRows);
+      } catch {
+        unavailable.push("Sentry");
+      }
+    }
+  } else if (tokens.sentry?.decryptError) {
+    unavailable.push("Sentry");
+  }
+
+  // Prefer the full commit SHA when the deployment ref is a short form.
+  const deploymentCommitSha = liveDeployment?.commitSha || commitRows[0]?.sha || "";
+  const matchedCommit = commitRows.find((c) => shaMatches(c.sha, deploymentCommitSha));
+  const commitSha = matchedCommit?.sha || deploymentCommitSha;
+  const deploymentId = liveDeployment?.id ?? null;
+
+  const [snapshot] = await db
+    .insert(snapshots)
+    .values({
+      projectId,
+      commitSha,
+      deploymentId,
+      metadata: {
+        deployments: deploymentRows,
+        errorGroups: errorRows,
+        commits: commitRows.slice(0, 25),
+      },
+    })
+    .returning();
+
+  let deviation: number | null = null;
+  let deviationId: string | null = null;
+  let band: DeviationBand | null = null;
+  const comparisonMessages =
+    liveDeployment && commitRows.some((c) => shaMatches(c.sha, liveDeployment.commitSha))
+      ? [commitRows.find((c) => shaMatches(c.sha, liveDeployment.commitSha))!.message]
+      : commitRows.map((c) => c.message);
+  if (blueprint && comparisonMessages.length > 0 && comparisonMessages[0]) {
+    const score = await deviationScore(blueprint.content, comparisonMessages);
+    if (score !== null) {
+      deviation = score;
+      band = deviationBand(score);
+      const [deviationRow] = await db
+        .insert(deviations)
+        .values({ snapshotId: snapshot.id, score, thresholdExceeded: band === "major" })
+        .returning();
+      deviationId = deviationRow.id;
+    }
+  }
+
+  return {
+    ok: true,
+    snapshotId: snapshot.id,
+    commitSha,
+    deploymentId,
+    deviation,
+    deviationId,
+    band,
+    commits: commitRows.length,
+    partial: unavailable.length > 0,
+    unavailable,
+  };
+}
+
+/** Latest stored snapshot per project (reads only persisted data). */
+export async function getLatestSnapshotRow(projectId: string) {
+  const rows = await db
+    .select()
+    .from(snapshots)
+    .where(eq(snapshots.projectId, projectId))
+    .orderBy(desc(snapshots.capturedAt))
+    .limit(1);
+  return rows[0] ?? null;
+}

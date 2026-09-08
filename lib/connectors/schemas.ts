@@ -31,9 +31,37 @@ export const NormalizedPullSchema = z.object({
 });
 export type NormalizedPull = z.infer<typeof NormalizedPullSchema>;
 
+/** Normalized Vercel deployment (Phase 2 As-Built). */
+export const NormalizedDeploymentSchema = z.object({
+  id: z.string(),
+  state: z.string(),
+  environment: z.string(),
+  url: z.string(),
+  commitSha: z.string(),
+  createdAt: z.date(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
+export type NormalizedDeployment = z.infer<typeof NormalizedDeploymentSchema>;
+
+/** Normalized Sentry error group (Phase 2 Runtime Error). */
+export const NormalizedErrorGroupSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  level: z.string(),
+  eventCount: z.number().int().nonnegative(),
+  release: z.string().nullable(),
+  status: z.string(),
+  permalink: z.string(),
+  firstSeenAt: z.date(),
+  lastSeenAt: z.date(),
+});
+export type NormalizedErrorGroup = z.infer<typeof NormalizedErrorGroupSchema>;
+
 export const NormalizedShapeSchema = z.object({
-  commits: z.array(NormalizedCommitSchema),
+  commits: z.array(NormalizedCommitSchema).optional(),
   pulls: z.array(NormalizedPullSchema).optional(),
+  deployments: z.array(NormalizedDeploymentSchema).optional(),
+  errorGroups: z.array(NormalizedErrorGroupSchema).optional(),
 });
 export type NormalizedShape = z.infer<typeof NormalizedShapeSchema>;
 
