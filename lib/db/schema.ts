@@ -56,7 +56,30 @@ export const foundations = pgTable("foundations", {
     .references(() => projects.id),
   rule: text("rule").notNull(),
   isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+/** A Foundation rule that the latest commits breached (flag-only, Phase 3 Foundation). */
+export const foundationViolations = pgTable(
+  "foundation_violations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    foundationId: uuid("foundation_id").references(() => foundations.id),
+    snapshotId: uuid("snapshot_id").references(() => snapshots.id),
+    commitSha: text("commit_sha").notNull(),
+    matchKind: text("match_kind").notNull(),
+    matched: text("matched").notNull(),
+    rule: text("rule").notNull(),
+    status: text("status").notNull().default("open"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("foundation_violations_dedupe_idx").on(t.commitSha, t.foundationId, t.matchKind),
+  ],
+);
 
 export const snapshots = pgTable("snapshots", {
   id: uuid("id").defaultRandom().primaryKey(),

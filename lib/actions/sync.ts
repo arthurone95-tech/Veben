@@ -1,9 +1,10 @@
 "use server";
 
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { connectorCredentials, deviations, snapshots } from "@/lib/db/schema";
+import { commits as commitsTable, connectorCredentials, deviations, foundationViolations, snapshots } from "@/lib/db/schema";
+import { scanFoundationSafely } from "@/lib/engine/foundation";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { upsertCommits } from "@/lib/db/upserts";
@@ -28,6 +29,16 @@ export interface CommitRow {
   timestamp: string;
 }
 
+export interface FoundationViolationView {
+  id: string;
+  rule: string;
+  commitSha: string;
+  commitMessage: string;
+  matchKind: "message" | "path";
+  matched: string;
+  createdAt: string;
+}
+
 export interface DriftView {
   latestScore: number | null;
   band: DeviationBand | null;
@@ -38,6 +49,7 @@ export interface DriftView {
   blueprintVersion: number | null;
   blueprintContent: string | null;
   githubConnected: boolean;
+  violations: FoundationViolationView[];
 }
 
 type SyncErrorCode =
@@ -115,6 +127,8 @@ export async function syncProjectAction(
     thresholdExceeded: band === "major",
   });
 
+  await scanFoundationSafely(projectId, commits, snapshot.id);
+
   revalidatePath("/drift");
   return { ok: true, deviation: score, band, commits: commits.length };
 }
@@ -140,6 +154,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     blueprintVersion: null,
     blueprintContent: null,
     githubConnected: false,
+    violations: [],
   };
   if (!access) return empty;
 
@@ -187,6 +202,37 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     : [];
   const commits = parseCommits(metadataCommits(latestSnapshot[0]?.metadata));
 
+  const violationRows = await db
+    .select({
+      id: foundationViolations.id,
+      rule: foundationViolations.rule,
+      commitSha: foundationViolations.commitSha,
+      commitMessage: commitsTable.message,
+      matchKind: foundationViolations.matchKind,
+      matched: foundationViolations.matched,
+      createdAt: foundationViolations.createdAt,
+    })
+    .from(foundationViolations)
+    .leftJoin(commitsTable, eq(commitsTable.sha, foundationViolations.commitSha))
+    .where(
+      and(
+        eq(foundationViolations.projectId, projectId),
+        eq(foundationViolations.status, "open"),
+      ),
+    )
+    .orderBy(desc(foundationViolations.createdAt))
+    .limit(8);
+
+  const violations: FoundationViolationView[] = violationRows.map((r) => ({
+    id: r.id,
+    rule: r.rule,
+    commitSha: r.commitSha,
+    commitMessage: r.commitMessage ?? "",
+    matchKind: r.matchKind === "path" ? "path" : "message",
+    matched: r.matched,
+    createdAt: r.createdAt.toISOString(),
+  }));
+
   return {
     latestScore: latest?.score ?? null,
     band: latest ? deviationBand(latest.score) : null,
@@ -197,6 +243,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     blueprintVersion: blueprint?.version ?? null,
     blueprintContent: blueprint?.content ?? null,
     githubConnected,
+    violations,
   };
 }
 

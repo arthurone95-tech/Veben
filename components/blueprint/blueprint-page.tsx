@@ -48,6 +48,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
+import { FoundationRulesCard } from "@/components/blueprint/foundation-rules-card";
 
 const TOOLBAR = [
   { label: "Bold", icon: BoldIcon, wrap: (s: string) => `**${s}**`, block: false },
@@ -336,6 +337,8 @@ export function BlueprintPage({
           )}
         </CardContent>
       </Card>
+
+      <FoundationRulesCard projectId={pid} />
 
       <Dialog open={diffOpen !== null} onOpenChange={(o) => !o && setDiffOpen(null)}>
         <DialogContent className="max-w-2xl">

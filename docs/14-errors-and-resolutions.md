@@ -335,3 +335,12 @@ Rules:
 - **Cause:** All exports of a Server-Actions module are treated as actions and must be async; a synchronous pure helper and a bare `export type` are not allowed there, and the actions bundler does not handle type re-exports.
 - **Resolution:** Moved the pure helper and its `AsBuiltSnapshotRow` interface into a dedicated non-server module `lib/utils/as-built-snapshots.ts`; `lib/actions/inspect.ts` imports the helper, and the client component imports the type from the util module directly instead of from the actions file.
 - **What we learned:** Keep every synchronous helper and its shared types out of `"use server"` action files (a util module is the right home); never re-export types from an actions module for client components.
+
+## 28. Foundation rules report 500s against a QA database that has not received the new migration (M1 QA)
+
+**Status:** RESOLVED (operational; no code change).
+
+- **Problem:** During M1 browser QA, adding a Foundation rule on `/blueprint` persisted nothing and the card flipped into "Foundation rules are unavailable right now." The dev-server log showed two Postgres errors: `column "created_at" of relation "foundations" does not exist` on both `select ... from foundations order by created_at desc` and the `insert into foundations (...) values (default, $1, $2, default, default)`.
+- **Cause:** Drizzle 0.45 emits an INSERT that names every schema column, sending `default` for any column not supplied, and a SELECT that enumerates all mapped columns. The QA database had only migrations `0000`-`0002` applied, so the new `created_at` column and the `foundation_violations` table from migration `0003` were missing. The dev server had been started from code that already included `0003`, so the app's runtime schema was ahead of the deployed schema.
+- **Resolution:** Applied migration `0003` to the QA database (`DATABASE_URL` loaded from `.env.local` into the process environment, then `pnpm db:migrate`). After that, rule add/toggle/delete, the Drift alerts card, and the As-Built breach banner all worked in-browser.
+- **What we learned:** Before any browser QA of a milestone that ships a new migration, apply that migration to the QA database first; otherwise every action touching the new table or columns fails even though the code, lint, tests, and type-check are clean.

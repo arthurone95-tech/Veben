@@ -29,6 +29,7 @@ import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
 import { deviationScore } from "@/lib/ai/deviation";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 import { shaMatches } from "@/lib/utils/sha-match";
+import { scanFoundationSafely } from "@/lib/engine/foundation";
 import type { NormalizedCommit, NormalizedDeployment, NormalizedErrorGroup } from "@/lib/connectors/schemas";
 
 export interface CaptureResult {
@@ -211,6 +212,12 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
       deviationId = deviationRow.id;
     }
   }
+
+  await scanFoundationSafely(
+    projectId,
+    commitRows.map((c) => ({ sha: c.sha, message: c.message, changedFiles: c.changed_files })),
+    snapshot.id,
+  );
 
   return {
     ok: true,

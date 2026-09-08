@@ -53,6 +53,8 @@ vi.mock("@/lib/db/schema", () => ({
   deployments: {},
   deviations: {},
   errorGroups: {},
+  foundations: {},
+  foundationViolations: {},
   projects: {},
   snapshots: {},
 }));

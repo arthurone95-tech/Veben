@@ -1,9 +1,9 @@
 "use server";
 
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { commits, deployments, deviations, errorGroups, inspections, snapshots } from "@/lib/db/schema";
+import { commits, deployments, deviations, errorGroups, foundationViolations, inspections, snapshots } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { captureProjectSnapshot, getLatestSnapshotRow } from "@/lib/engine/capture";
@@ -56,6 +56,8 @@ export interface AsBuiltView {
     permalink: string | null;
     lastSeenAt: string | null;
   }[];
+  /** Open Foundation violations attached to the latest capture (docs/16 §5). */
+  foundationBreaches: number;
 }
 
 /** As-Built panel data (docs/15 §3.2), authorized per user. */
@@ -87,6 +89,21 @@ export async function getAsBuiltAction(projectId: string): Promise<AsBuiltView |
     db.select().from(commits).where(eq(commits.projectId, projectId)).orderBy(desc(commits.committedAt)).limit(10),
     db.select().from(errorGroups).where(eq(errorGroups.projectId, projectId)).orderBy(desc(errorGroups.lastSeenAt)).limit(10),
   ]);
+
+  const latestSnapshotId = snapshotRows[0]?.id ?? null;
+  const breachRows = latestSnapshotId
+    ? await db
+        .select({ id: foundationViolations.id })
+        .from(foundationViolations)
+        .where(
+          and(
+            eq(foundationViolations.projectId, projectId),
+            eq(foundationViolations.snapshotId, latestSnapshotId),
+            eq(foundationViolations.status, "open"),
+          ),
+        )
+        .limit(50)
+    : [];
 
   return {
     capture: live
@@ -123,6 +140,7 @@ export async function getAsBuiltAction(projectId: string): Promise<AsBuiltView |
       permalink: g.permalink,
       lastSeenAt: g.lastSeenAt ? g.lastSeenAt.toISOString() : null,
     })),
+    foundationBreaches: breachRows.length,
   };
 }
 

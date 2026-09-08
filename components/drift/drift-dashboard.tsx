@@ -31,6 +31,7 @@ import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import { FoundationAlertsCard } from "@/components/drift/foundation-alerts-card";
 import { cn } from "cn";
 
 function alignBand(blueprint: string | null, message: string): "aligned" | "minor" | "major" | "none" {
@@ -161,6 +162,8 @@ export function DriftDashboard({
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
       {states.length > 0 && !drift.latestScore ? <div className="space-y-4">{states}</div> : null}
+
+      <FoundationAlertsCard projectId={projectId} violations={drift.violations} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-1">
