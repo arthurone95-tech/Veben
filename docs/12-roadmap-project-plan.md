@@ -30,8 +30,8 @@
 **Deliverable:** Met — user clicks "Inspect" on a high Deviation and sees the causal chain (commit evidence; explicit "No prompt evidence captured" when the original prompt is unavailable). Final audit round (#2/#5/#6/#7) completed and validated (83 tests, lint/type-check/build green, browser QA).
 
 ## Phase 3: Intelligence & Refinement (Weeks 7-8) — PLANNING (not started)
-Scope per docs/12, docs/15 §5 (Phase 3+ items), and docs/04 §1 (stack: OpenAI API + Vercel AI SDK, PostHog, Sentry, Playwright):
-- [ ] Integrate **OpenAI API** to auto-generate Revision suggestions when Deviation is high.
+Scope per docs/12, docs/15 §5 (Phase 3+ items), and docs/04 §1 (stack: NVIDIA API + OpenAI Embeddings, PostHog, Sentry, Playwright):
+- [ ] Integrate **NVIDIA API** to auto-generate Revision suggestions when Deviation is high.
 - [ ] Embeddings-based **Deviation** rework (vector similarity; supersedes the Phase 1 lexical heuristic, documented in `docs/13 §5` as the embeddings pipeline).
 - [ ] Build the **Foundation** rules engine (alert on specific keyword violations; `foundations` table already in schema).
 - [ ] Add **PostHog** analytics to track user behavior.

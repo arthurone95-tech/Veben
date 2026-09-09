@@ -83,7 +83,7 @@ GitHub card: not connected → "Connect GitHub" (OAuth popup); connected → sta
 Button, Badge (brand/deviation/on-track/rose/muted), Card + CardHeader/Content/Footer, Input, Label, Textarea, Select, Dialog, DropdownMenu, Sidebar + Sheet, Table, AreaChart (Recharts), Skeleton, EmptyState, StatusBanner, CommitRow, Tooltip. Icons: lucide-react. No new dependencies beyond the approved stack.
 
 ## 5. Out of scope (Phase 2+ — do not design/build)
-As-Built snapshots engine, Inspect trace UI, webhooks, Inngest, Vercel/Sentry connectors, Foundation rules, OpenAI revision automation, member/RBAC management, animations polish.
+As-Built snapshots engine, Inspect trace UI, webhooks, Inngest, Vercel/Sentry connectors, Foundation rules, NVIDIA revision automation, member/RBAC management, animations polish.
 
 ## 6. Implementation notes recorded at approval
 

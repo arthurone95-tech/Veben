@@ -1,0 +1,164 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  NVIDIA_BASE_URL_DEFAULT,
+  NVIDIA_MODEL_DEFAULT,
+  RevisionUnavailableError,
+  buildRevisionMessages,
+  extractSuggestion,
+  requestRevisionSuggestion,
+  resolveNvidiaConfig,
+} from "@/lib/ai/revisions";
+
+const VALID_JSON = JSON.stringify({ content: "Revised intent", reason: "Team pivoted" });
+
+function okResponse(chunk: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => chunk,
+  } as unknown as Response;
+}
+
+describe("buildRevisionMessages", () => {
+  it("embeds the blueprint and recent commit messages", () => {
+    const { system, user } = buildRevisionMessages("True North: semantic layer", ["feat: api", "fix: auth"]);
+    expect(system).toContain('{"content": "<the full revised Blueprint>"');
+    expect(user).toContain("True North: semantic layer");
+    expect(user).toContain("1. feat: api");
+    expect(user).toContain("2. fix: auth");
+  });
+
+  it("caps the commit list at the last 8 messages", () => {
+    const messages = Array.from({ length: 12 }, (_, i) => `commit ${i}`);
+    const { user } = buildRevisionMessages("bp", messages);
+    const bullets = (user.match(/^\d+\. /gm) ?? []).length;
+    expect(bullets).toBe(8);
+    expect(user).toContain("commit 11");
+    expect(user).not.toContain("commit 0");
+  });
+});
+
+describe("extractSuggestion", () => {
+  it("parses a bare JSON object", () => {
+    expect(extractSuggestion(VALID_JSON)).toEqual({ content: "Revised intent", reason: "Team pivoted" });
+  });
+
+  it("parses a ```json fenced block with surrounding prose", () => {
+    const raw = 'Here is the proposal:\n```json\n{"content":"c","reason":"r"}\n```\nLet me know.';
+    expect(extractSuggestion(raw)).toEqual({ content: "c", reason: "r" });
+  });
+
+  it("parses a bare JSON object embedded in prose", () => {
+    expect(extractSuggestion(`Answer: ${VALID_JSON}`)).toEqual({
+      content: "Revised intent",
+      reason: "Team pivoted",
+    });
+  });
+
+  it("throws RevisionUnavailableError on malformed output", () => {
+    for (const bad of ["", "no json here", '{"content": 42, "reason": "r"}', "{not json"]) {
+      expect(() => extractSuggestion(bad)).toThrow(RevisionUnavailableError);
+    }
+  });
+});
+
+describe("resolveNvidiaConfig", () => {
+  it("returns the safe defaults when no environment variables are set", () => {
+    expect(resolveNvidiaConfig({})).toEqual({
+      baseUrl: NVIDIA_BASE_URL_DEFAULT,
+      model: NVIDIA_MODEL_DEFAULT,
+    });
+  });
+
+  it("reads NVIDIA_BASE_URL and NVIDIA_MODEL from the environment", () => {
+    expect(
+      resolveNvidiaConfig({
+        NVIDIA_BASE_URL: "https://proxy.example/v1",
+        NVIDIA_MODEL: "custom/model",
+      }),
+    ).toEqual({ baseUrl: "https://proxy.example/v1", model: "custom/model" });
+  });
+
+  it("normalizes a trailing slash on the base URL", () => {
+    expect(resolveNvidiaConfig({ NVIDIA_BASE_URL: "https://proxy.example/v1/" }).baseUrl).toBe(
+      "https://proxy.example/v1",
+    );
+  });
+});
+
+describe("requestRevisionSuggestion", () => {
+  it("posts to the NVIDIA endpoint and returns the parsed suggestion", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      okResponse({ choices: [{ message: { content: VALID_JSON } }] }),
+    );
+    const result = await requestRevisionSuggestion({
+      apiKey: "nvk-test",
+      blueprint: "bp",
+      commitMessages: ["c1"],
+      fetchImpl,
+    });
+    expect(result).toEqual({ content: "Revised intent", reason: "Team pivoted" });
+
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`${NVIDIA_BASE_URL_DEFAULT}/chat/completions`);
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer nvk-test");
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe(NVIDIA_MODEL_DEFAULT);
+    expect(body.stream).toBe(false);
+    expect(body.messages[0].role).toBe("system");
+    expect(body.messages[1].role).toBe("user");
+  });
+
+  it("honors custom baseUrl and model", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      okResponse({ choices: [{ message: { content: VALID_JSON } }] }),
+    );
+    await requestRevisionSuggestion({
+      apiKey: "nvk-test",
+      baseUrl: "https://proxy.example/v1/",
+      model: "x",
+      blueprint: "bp",
+      commitMessages: [],
+      fetchImpl,
+    });
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://proxy.example/v1/chat/completions");
+    expect(JSON.parse(init.body as string).model).toBe("x");
+  });
+
+  it("throws RevisionUnavailableError on non-2xx provider response", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(okResponse({ error: "n/a" }, 429));
+    await expect(
+      requestRevisionSuggestion({ apiKey: "k", blueprint: "bp", commitMessages: [], fetchImpl }),
+    ).rejects.toBeInstanceOf(RevisionUnavailableError);
+  });
+
+  it("throws RevisionUnavailableError when the transport fails", async () => {
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+    await expect(
+      requestRevisionSuggestion({ apiKey: "k", blueprint: "bp", commitMessages: [], fetchImpl }),
+    ).rejects.toBeInstanceOf(RevisionUnavailableError);
+  });
+
+  it("throws RevisionUnavailableError on malformed body or empty content", async () => {
+    for (const chunk of [
+      { choices: [] },
+      { choices: [{ message: { content: "" } }] },
+      { choices: [{ message: { content: "nothing" } }] },
+      null,
+    ]) {
+      const fetchImpl = vi.fn().mockResolvedValue(okResponse(chunk));
+      await expect(
+        requestRevisionSuggestion({ apiKey: "k", blueprint: "bp", commitMessages: [], fetchImpl }),
+      ).rejects.toBeInstanceOf(RevisionUnavailableError);
+    }
+  });
+
+  it("never calls fetch when the api key is blank", async () => {
+    const fetchImpl = vi.fn();
+    await expect(
+      requestRevisionSuggestion({ apiKey: "  ", blueprint: "bp", commitMessages: [], fetchImpl }),
+    ).rejects.toBeInstanceOf(RevisionUnavailableError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});

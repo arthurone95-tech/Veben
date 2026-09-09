@@ -1,4 +1,4 @@
-# Veben Error & Resolution Log
+﻿# Veben Error & Resolution Log
 
 Permanent record of important errors, blockers, unexpected behavior, and verification problems encountered during Veben development.
 
@@ -16,9 +16,9 @@ Rules:
 **Status:** RESOLVED (caused by the env-file quote; fixed in `.env.local`).
 
 - **Problem:** Every server action that touches the database fails at module load with `Runtime TypeError: Invalid URL` at `lib/db/index.ts:6` (`postgres(process.env.DATABASE_URL!, { prepare: false, ssl: "require" })`). First surfaced immediately after a successful GitHub OAuth sign-in.
-- **Cause:** The `DATABASE_URL` value in `.env.local` begins with an unpaired double quote (`"postgresql://…`; no closing quote on the line). Next's env loader keeps unmatched quotes as literal characters, so the driver receives `"postgresql://…`, and postgres.js's WHATWG `new URL()` throws `ERR_INVALID_URL`. Format-only diagnostics proved the string is fully valid once the leading `"` is removed (scheme, host, port 6543 pooler preserved); the quote is the only defect.
+- **Cause:** The `DATABASE_URL` value in `.env.local` begins with an unpaired double quote (`"postgresql://â€¦`; no closing quote on the line). Next's env loader keeps unmatched quotes as literal characters, so the driver receives `"postgresql://â€¦`, and postgres.js's WHATWG `new URL()` throws `ERR_INVALID_URL`. Format-only diagnostics proved the string is fully valid once the leading `"` is removed (scheme, host, port 6543 pooler preserved); the quote is the only defect.
 - **Resolution:** The stray leading `"` was removed from `DATABASE_URL` and the dev server restarted (env-file change made by the user; agent never edits `.env.local`). No code change was required; `ssl: "require"` and `prepare: false` are correct. Confirmed resolved in practice: the GitHub sync now completes its DB reads (project access, blueprint, credentials) and reaches the GitHub API, where a separate 404 surfaced (see entry 13).
-- **What we learned:** (a) An unbalanced quote in a connection string survives env-file parsing and breaks `new URL()` silently. (b) Next does not reliably hot-reload `process.env` from `.env.local`; compare the running server start time against the env file modification time before assuming staleness. (c) Diagnose connection-string issues with presence / length / charset / quote checks and a `new URL()` verdict — never print the value.
+- **What we learned:** (a) An unbalanced quote in a connection string survives env-file parsing and breaks `new URL()` silently. (b) Next does not reliably hot-reload `process.env` from `.env.local`; compare the running server start time against the env file modification time before assuming staleness. (c) Diagnose connection-string issues with presence / length / charset / quote checks and a `new URL()` verdict â€” never print the value.
 
 ---
 
@@ -40,7 +40,7 @@ Rules:
 - **Problem:** Repeated `POST /auth/v1/signup` attempts returned `429` with an **empty body**, blocking programmatic creation of a test session for E2E verification.
 - **Cause:** GoTrue enforces a per-IP rate limit for email signups; the responses give no detail and the counter is shared with all requests from the same network, including the user's own browser.
 - **Resolution:** Stop hammering the auth API; space attempts far apart and wait for the window to cool down; prefer an existing account when available; treat the auth endpoint as a throttled resource during automated verification.
-- **What we learned:** (a) A `429` from GoTrue can arrive with no body — always capture and log the status code. (b) Per-IP limiting means automated attempts can temporarily block the human user's sign-in from the same machine; be conservative.
+- **What we learned:** (a) A `429` from GoTrue can arrive with no body â€” always capture and log the status code. (b) Per-IP limiting means automated attempts can temporarily block the human user's sign-in from the same machine; be conservative.
 
 ---
 
@@ -60,9 +60,9 @@ Rules:
 **Status:** RESOLVED (method).
 
 - **Problem:** Attempts to launch `next start` in the background for smoke testing failed differently each way: `Start-Job` yielded "Unable to connect to the remote server" (job/process scope), `Start-Process` was terminated unexpectedly by the tooling, and the first HTTP request to a cold route would time out.
-- **Cause:** (a) Next.js cold-starts dev/build routes on first request (15–45 s, larger on slower filesystems); (b) background process lifetime and working-directory handling differ between PowerShell job types; (c) `Invoke-WebRequest` 307 handling and the absence of `-SkipHttpErrorCheck` in PowerShell 5.1 complicate redirect checks.
+- **Cause:** (a) Next.js cold-starts dev/build routes on first request (15â€“45 s, larger on slower filesystems); (b) background process lifetime and working-directory handling differ between PowerShell job types; (c) `Invoke-WebRequest` 307 handling and the absence of `-SkipHttpErrorCheck` in PowerShell 5.1 complicate redirect checks.
 - **Resolution:** Launch with `Start-Process`, redirect stdout/stderr to temp log files, wait for the "Ready" readiness line in the log (rather than a fixed sleep), then poll with real HTTP requests (following or stopping redirects at `-MaximumRedirection 0` and reading `[int]$_.Exception.Response.StatusCode`). Confirm `307 /login` for unauthenticated protected routes is the intended middleware behavior, not an error.
-- **What we learned:** Use the process's own readiness signal; expect a slow cold first-hit and warm requests to be fast; the tool used to run commands influences whether a background server survives — keep logs on disk for post-mortem.
+- **What we learned:** Use the process's own readiness signal; expect a slow cold first-hit and warm requests to be fast; the tool used to run commands influences whether a background server survives â€” keep logs on disk for post-mortem.
 
 ---
 
@@ -70,10 +70,10 @@ Rules:
 
 **Status:** RESOLVED.
 
-- **Problem:** A verification harness mirrored the credential encryption using `subtle.deriveKey({ name: "SHA-256", … })` and failed with `DOMException [NotSupportedError]: Unrecognized algorithm name`.
+- **Problem:** A verification harness mirrored the credential encryption using `subtle.deriveKey({ name: "SHA-256", â€¦ })` and failed with `DOMException [NotSupportedError]: Unrecognized algorithm name`.
 - **Cause:** Node's `subtle.deriveKey` only accepts **KDF** algorithms (`PBKDF2`, `HKDF`), not digest algorithms (`SHA-256`). The harness did not match the real implementation.
 - **Resolution:** Mirrored the app's exact derivation in the harness: PBKDF2 with 100 000 iterations, HMAC-SHA-256, salt `veben-credentials-v1`, producing an AES-256-GCM key. Round-trip then passed (decrypt == plaintext, unique IV per encryption, tampered ciphertext rejected by the GCM tag, wrong key rejected).
-- **What we learned:** When verifying cryptography, replicate the precise algorithm parameters of the real code — a "similar" derivation is not a valid test. Also, PBKDF2 defaults can differ between libraries; pin iteration count and salt explicitly.
+- **What we learned:** When verifying cryptography, replicate the precise algorithm parameters of the real code â€” a "similar" derivation is not a valid test. Also, PBKDF2 defaults can differ between libraries; pin iteration count and salt explicitly.
 
 ---
 
@@ -83,7 +83,7 @@ Rules:
 
 - **Problem:** Configuration verification reported `CREDENTIALS_ENCRYPTION_KEY` as present with a length of `0`. Any token encrypt/decrypt would throw `"CREDENTIALS_ENCRYPTION_KEY is not configured"` because of the `key.length >= 16` guard in `lib/connectors/credentials.ts`.
 - **Cause:** The env line existed but had an empty value (`CREDENTIALS_ENCRYPTION_KEY=`).
-- **Resolution:** Generated a strong key locally with `crypto.randomBytes(32).toString('base64url')` and wrote it into `.env.local`, then verified only presence, non-emptiness, length, and charset — never printing or committing the value.
+- **Resolution:** Generated a strong key locally with `crypto.randomBytes(32).toString('base64url')` and wrote it into `.env.local`, then verified only presence, non-emptiness, length, and charset â€” never printing or committing the value.
 - **What we learned:** "Present" and "configured" are different things; always test that the value is non-empty and satisfies the code's length guard. Generate secrets with `crypto.randomBytes`, not a hand-typed string.
 
 ---
@@ -93,7 +93,7 @@ Rules:
 **Status:** RESOLVED (no code change needed).
 
 - **Problem:** Live testing showed different pages reporting different issue counts (e.g., "2 Issues" and "1 Issue") in a small on-screen indicator.
-- **Cause:** The indicator is the Next.js **development-mode** overlay "Issues" pill, not Veben application data (no "Issues" UI exists in the codebase). It counts compiler diagnostics, and the observed ones were webpack `PackFileCacheStrategy` warnings — "Serializing big strings (108kiB / 259kiB) impacts deserialization performance". The count varies per page because each route's module graph serializes a different amount of cached data.
+- **Cause:** The indicator is the Next.js **development-mode** overlay "Issues" pill, not Veben application data (no "Issues" UI exists in the codebase). It counts compiler diagnostics, and the observed ones were webpack `PackFileCacheStrategy` warnings â€” "Serializing big strings (108kiB / 259kiB) impacts deserialization performance". The count varies per page because each route's module graph serializes a different amount of cached data.
 - **Resolution:** None required in application code. These warnings are dev-tooling-only and absent from the production build (`next start`). Clearing `.next` and starting a fresh `next dev` typically silences the counter.
 - **What we learned:** Before investigating a mysterious numeric indicator, determine which surface produced it (app vs. framework dev tooling). The dev overlay does not appear in the shipped UI.
 
@@ -147,11 +147,11 @@ Rules:
 
 - **Status:** CODE FIXED. Requires the user to revoke and re-authorize the GitHub connection (approving the new `repo` scope) before the 404 resolves end-to-end.
 
-- **Problem:** "Drift → Sync now" fails with `GitHub API 404: {"message":"Not Found","documentation_url":"https://docs.github.com/rest/pulls/pulls#list-pull-requests","status":"404"}` after a repository URL is set (private repos). `/user` (connection health) succeeds, but the repo-data calls fail.
+- **Problem:** "Drift â†’ Sync now" fails with `GitHub API 404: {"message":"Not Found","documentation_url":"https://docs.github.com/rest/pulls/pulls#list-pull-requests","status":"404"}` after a repository URL is set (private repos). `/user` (connection health) succeeds, but the repo-data calls fail.
 
 - **Cause:** The requested OAuth scopes in `GITHUB_SCOPES = ["repo:read", "repo:status", "pull_requests:read"]` were **not valid classic OAuth App scopes**. `repo:read` and `pull_requests:read` are fine-grained GitHub App / PAT permission names, not OAuth-application scope names. GitHub quietly ignores unknown scopes at authorization time, so the issued token effectively had only `repo:status`, which does not authorize reading commit/pull data. For private repositories the API then answered `404` (GitHub hides existence and treats authorization failures as not-found).
 
-- **Resolution (authorized):** Changed `GITHUB_SCOPES = ["repo"]` in `lib/connectors/github/index.ts` — `repo` is the only classic OAuth scope that reads private repo contents. Updated the mirrored scope list in `components/connections/connections-page.tsx` (badges shown in the UI) and the documented scopes in `docs/08` §API Token Scopes and `docs/13` §Connectors. Because OAuth grants scopes at authorization time, the user must revoke and re-connect the GitHub connection so a token with the new scope is issued; only then can the 404 be confirmed fixed.
+- **Resolution (authorized):** Changed `GITHUB_SCOPES = ["repo"]` in `lib/connectors/github/index.ts` â€” `repo` is the only classic OAuth scope that reads private repo contents. Updated the mirrored scope list in `components/connections/connections-page.tsx` (badges shown in the UI) and the documented scopes in `docs/08` Â§API Token Scopes and `docs/13` Â§Connectors. Because OAuth grants scopes at authorization time, the user must revoke and re-connect the GitHub connection so a token with the new scope is issued; only then can the 404 be confirmed fixed.
 
 - **What we learned:** Validate scope names against GitHub's classic OAuth App scope list, not the GitHub App / fine-grained permission vocabulary; a token can be issued yet still lack the permission an API call needs, surfacing as `404` rather than `403`. Always verify the granted token's scopes (`X-OAuth-Scopes` header of any API response) instead of assuming requested == granted. Two copies of the scope list existed (connector + UI), so both had to be updated together.
 
@@ -161,22 +161,22 @@ Rules:
 
 - **Status:** INVESTIGATED. Expected output of the Phase-1 heuristic; no algorithm change made (per user direction). Synthetic Blueprint v2 was used when the deviation was captured.
 
-- **Problem:** After the first successful GitHub sync (single commit `9cbcaf2 — chore: establish Veben Phase 0 foundation`), Drift displays 95.8% deviation, Major band, against Blueprint v2, i.e. the project is flagged as severely drifted right after its founding commit. This looks like an engine failure rather than a real drift signal.
+- **Problem:** After the first successful GitHub sync (single commit `9cbcaf2 â€” chore: establish Veben Phase 0 foundation`), Drift displays 95.8% deviation, Major band, against Blueprint v2, i.e. the project is flagged as severely drifted right after its founding commit. This looks like an engine failure rather than a real drift signal.
 
-- **Cause (traced `Drift page → getDriftAction → stored deviation → deviationScore`):**
+- **Cause (traced `Drift page â†’ getDriftAction â†’ stored deviation â†’ deviationScore`):**
   - Trail: `app/(dashboard)/drift/page.tsx` calls `getDriftAction(projectId)` (`lib/actions/sync.ts`), which reads the latest stored `deviations` row (score `0.9580301882915130`, threshold exceeded) and the latest Blueprint. The stored score was computed during `syncProjectAction` by `deviationScore(blueprint.content, commitMessages)` in `lib/ai/deviation.ts`.
   - The score is a deterministic lexical/semantic heuristic: each commit message is tokenized (stopword-filtered), compared to the whole Blueprint text via `wordOverlap` (word-set Jaccard, weight 0.55) plus `charGrams` (character trigram cosine + Jaccard, weight 0.45), and `deviation = 1 - similarity`.
-  - Reproduction (verified, score recomputed to exactly `0.9580301…`): Blueprint v2 content `Test Project is a simple web application for managing projects and tracking their progress. The system should be easy to use, secure, and reliable.` → content tokens `test, project, simple, web, application, managing, projects, tracking, progress, system, should, easy, use, secure, reliable`. Commit message tokens `chore, establish, veben, phase, foundation`. `wordOverlap = 0` (zero common tokens), `charGrams = 0.0933`, similarity `= 0.55(0) + 0.45(0.0933) = 0.0420`, deviation `= 1 − 0.0420 = 0.958`.
+  - Reproduction (verified, score recomputed to exactly `0.9580301â€¦`): Blueprint v2 content `Test Project is a simple web application for managing projects and tracking their progress. The system should be easy to use, secure, and reliable.` â†’ content tokens `test, project, simple, web, application, managing, projects, tracking, progress, system, should, easy, use, secure, reliable`. Commit message tokens `chore, establish, veben, phase, foundation`. `wordOverlap = 0` (zero common tokens), `charGrams = 0.0933`, similarity `= 0.55(0) + 0.45(0.0933) = 0.0420`, deviation `= 1 âˆ’ 0.0420 = 0.958`.
   - The 96% is therefore an accurate computation of the Phase-1 heuristic, not a bug in the arithmetic.
 
 - **Assessment (why it over-reports):**
   - The commit is the founding commit of the very project whose intent the Blueprint describes; semantically it is aligned, yet it shares no distinct tokens with the Blueprint lexeme set, so the model scores near-maximum deviation.
   - The heuristic compares the full multi-sentence Blueprint against single short commit messages. Any commit that does not paraphrase the Blueprint's exact vocabulary drifts toward ~96%, so the practical dynamic range is compressed near the top and the `MAJOR_THRESHOLD = 0.5` banding is far below what typical non-matching text actually produces.
-  - Conventional-commit scaffolding messages (`chore:`, `docs:`) systematically score as huge drift even though they are intent-preserving setup steps. This is the documented Phase‑1 limit: `docs/13` states Deviation in Phase 1 is a "basic" deterministic semantic comparison and that the embeddings pipeline arrives in Phase 2 (`docs/02 Module A`, `docs/12`).
-  - The captured run used a synthetic Blueprint v2 (`Test Project is a simple web application…`), not the Veben real-intent Blueprint, which makes the magnitude even less meaningful. The first real Blueprint v2 (+ trailing stray `k` in the locked copy `reliable.k`) was captured mid-investigation.
-  - **Verdict:** deterministically correct output of the Phase‑1 lexical heuristic, but not a meaningful deviation measure for this commit. Recommend fixing via a later phase or a calibration change (e.g. embeddings, minimum-commit window, separate band thresholds) — not pursued now.
+  - Conventional-commit scaffolding messages (`chore:`, `docs:`) systematically score as huge drift even though they are intent-preserving setup steps. This is the documented Phaseâ€‘1 limit: `docs/13` states Deviation in Phase 1 is a "basic" deterministic semantic comparison and that the embeddings pipeline arrives in Phase 2 (`docs/02 Module A`, `docs/12`).
+  - The captured run used a synthetic Blueprint v2 (`Test Project is a simple web applicationâ€¦`), not the Veben real-intent Blueprint, which makes the magnitude even less meaningful. The first real Blueprint v2 (+ trailing stray `k` in the locked copy `reliable.k`) was captured mid-investigation.
+  - **Verdict:** deterministically correct output of the Phaseâ€‘1 lexical heuristic, but not a meaningful deviation measure for this commit. Recommend fixing via a later phase or a calibration change (e.g. embeddings, minimum-commit window, separate band thresholds) â€” not pursued now.
 
-- **What we learned:** (a) The Phase-1 heuristic is near-saturating: unrelated single commits land ≈0.95, so the banding and any threshold around 0.2–0.5 have little discriminating power with few commits. (b) A high deviation does not necessarily mean the calculation is broken — trace the score through `deviationScore` before concluding engine failure. (c) `thresholdExceeded` is set whenever the band is `major`, so Major is auto-flagged on the first sync. (d) Reproduce scores in a throwaway vitest file so arithmetic is verifiable, then delete it before running the suite (it requires `.env.local`).
+- **What we learned:** (a) The Phase-1 heuristic is near-saturating: unrelated single commits land â‰ˆ0.95, so the banding and any threshold around 0.2â€“0.5 have little discriminating power with few commits. (b) A high deviation does not necessarily mean the calculation is broken â€” trace the score through `deviationScore` before concluding engine failure. (c) `thresholdExceeded` is set whenever the band is `major`, so Major is auto-flagged on the first sync. (d) Reproduce scores in a throwaway vitest file so arithmetic is verifiable, then delete it before running the suite (it requires `.env.local`).
 
 ---
 
@@ -185,7 +185,7 @@ Rules:
 **Status:** RESOLVED (fix implemented and committed).
 
 - **Problem:** On the Projects page, expanding the sidebar caused the whole page to grow a horizontal scrollbar at viewports 1280px and below (measured down to the 768px `md` breakpoint). Other pages (Blueprint, Drift, Connections) did not overflow; the user described the "hero" region as the culprit. This contradicts the intended offcanvas behavior where the sidebar pushes content slightly right without a page scrollbar.
-- **Cause (verified by headless measurement, not guesswork):** Built a temporary `/dev` route rendering the real `AppShell` + `ProjectsPage` with mock data, then measured `document.documentElement.scrollWidth` at 11 viewport widths in Chrome via CDP, both sidebar states. With the sidebar expanded, `document` overflow = exactly the sidebar width context; the offender chain was `SidebarInset` → content wrapper → Card → table. The row has table cells with `whitespace-nowrap`; the table's min-content width (~1100px at 1280 viewport) exceeded the space left after the 256px sidebar gap (1280 − 256 = 1024). Flex items default to `min-width: auto`, so `main` refused to shrink below its content's min-content width and pushed the page wider. At 1440px the remaining space (1184px) still fit, which is why it only reproduced at smaller laptop widths.
+- **Cause (verified by headless measurement, not guesswork):** Built a temporary `/dev` route rendering the real `AppShell` + `ProjectsPage` with mock data, then measured `document.documentElement.scrollWidth` at 11 viewport widths in Chrome via CDP, both sidebar states. With the sidebar expanded, `document` overflow = exactly the sidebar width context; the offender chain was `SidebarInset` â†’ content wrapper â†’ Card â†’ table. The row has table cells with `whitespace-nowrap`; the table's min-content width (~1100px at 1280 viewport) exceeded the space left after the 256px sidebar gap (1280 âˆ’ 256 = 1024). Flex items default to `min-width: auto`, so `main` refused to shrink below its content's min-content width and pushed the page wider. At 1440px the remaining space (1184px) still fit, which is why it only reproduced at smaller laptop widths.
 - **Resolution:** Added `min-w-0` to `SidebarInset` (`components/ui/sidebar.tsx`) and to the AppShell content wrapper (`components/dashboard/app-shell.tsx`). The Projects table is also wrapped in an explicit `overflow-x-auto` container (`components/projects/projects-page.tsx`) so the content column shrinks with the sidebar gap and the table scrolls internally only when actually needed. Re-measured: no page-level overflow at any tested width in either sidebar state, while narrow-then-expanded tables scroll within the Card as on the other pages.
 - **What we learned:** A page-level horizontal scrollbar that appears only when a fixed-width column (the sidebar gap) is present is a flex `min-width: auto` symptom; drilling content with `overflow-hidden`/`overflow-x-auto` does not reduce the intrinsic min-content that flex items respect. Always re-verify with the sidebar in both states across a range of widths, not just the designer's viewport.
 
@@ -197,12 +197,12 @@ Rules:
 
 - **Problem:** `next build` (Turbopack) failed on the Phase 2 `as-built` page with `Export TraceNode doesn't exist in target module` / `requested export doesn't exist`, despite a clean `tsc --noEmit`. The failing export lived in `.next-internal/server/app/(dashboard)/as-built/page/actions.js` and pointed at `lib/actions/inspect.ts`.
 - **Cause:** A `"use server"` module (`lib/actions/inspect.ts`) re-exported a type with `export type { TraceNode }`. Next.js statically enumerates the exports of server action modules for the client action proxy; a type-only re-export is not an actionable export and Turbopack rejected it. TypeScript happily allows it, which is why `tsc` and `lint` were green and only the production bundler caught it.
-- **Resolution:** Removed the type re-export from the server action module. The client `TraceLauncher` now imports `type TraceNode` directly from the engine module where it is defined (`lib/engine/trace.ts`), and `inspect.ts` imports the type normally for local use. Re-ran `pnpm build` → success.
+- **Resolution:** Removed the type re-export from the server action module. The client `TraceLauncher` now imports `type TraceNode` directly from the engine module where it is defined (`lib/engine/trace.ts`), and `inspect.ts` imports the type normally for local use. Re-ran `pnpm build` â†’ success.
 - **What we learned:** Type-only exports from `"use server"` action modules are not safe to re-export across the client boundary; `tsc`/ESLint will not flag them. When a build error names an export in `.next-internal/.../actions.js`, check for `export type` in the corresponding action module and move the type import to the engine/type module it comes from.
 
 ## 17. As-Built page 500s on any project with no snapshot: `invalid input syntax for type uuid: ""`
 
-**Status:** RESOLVED (the guard is applied in the working tree in `lib/actions/inspect.ts` `getAsBuiltAction` — `live ? await db... : []` — verified present during Round 2). This entry was only marked OPEN because the acceptance test that found the bug ran with a no-code-change constraint; the code fix landed in the subsequent fix round.
+**Status:** RESOLVED (the guard is applied in the working tree in `lib/actions/inspect.ts` `getAsBuiltAction` â€” `live ? await db... : []` â€” verified present during Round 2). This entry was only marked OPEN because the acceptance test that found the bug ran with a no-code-change constraint; the code fix landed in the subsequent fix round.
 
 - **Problem:** Opening `/as-built` for a freshly-created project (one with a repo but no capture/snapshot yet) throws a server-side 500. Browser shows Next.js "Application error: a server-side exception has occurred while loading localhost" (digest `4191206482`). This is precisely the state a first-time user hits right after creating a project.
 - **Cause:** `lib/actions/inspect.ts` `getAsBuiltAction` line 73 runs `eq(deviations.snapshotId, live?.id ?? "")`. When no snapshot exists, `live` is `null` and the fallback is the empty string `""`, so Drizzle generates `where "deviations"."snapshot_id" = $1` with `$1 = ""`. Postgres rejects the empty string for the `uuid` column type: `[PostgresError]: invalid input syntax for type uuid: ""`.
@@ -215,7 +215,7 @@ Rules:
 
 **Status:** RESOLVED (build completes when the extra dev server is stopped).
 
-- **Problem:** `next build --turbopack` printed the banner (`▲ Next.js 15.5.25 (Turbopack)`), loaded `.env.local`, then hung indefinitely with no further output (10-15 min timeouts). Intermittently it also returned exit code 1 with no error text. `tsc`, `lint`, and the unit suite were all green, so only the build phase was affected.
+- **Problem:** `next build --turbopack` printed the banner (`â–² Next.js 15.5.25 (Turbopack)`), loaded `.env.local`, then hung indefinitely with no further output (10-15 min timeouts). Intermittently it also returned exit code 1 with no error text. `tsc`, `lint`, and the unit suite were all green, so only the build phase was affected.
 - **Cause:** Two `next dev --turbopack` instances (one on port 3000, one on port 3001) plus `next start` (port 3331) were running concurrently in the same project directory, all sharing the `.next` directory and Turbopack's persistent build cache in `.next/cache`. Turbopack dev and build contention over the shared cache stalled the build at startup, before any compilation output appeared.
 - **Resolution:** Stopped the second dev instance (the agent's own test server on port 3001, keeping the user's port-3000 server untouched), then re-ran `pnpm build`. The build completed: 22 static pages generated with zero errors. The stopped dev server was restarted afterwards to restore the environment.
 - **What we learned:** Because Turbopack dev and build share `.next`, running a build against the same directory as a live `next dev --turbopack` server can block the build at the very first step, with no error message that explains why. Before treating a silent build hang as a code problem, check for concurrent Next processes (`Get-CimInstance Win32_Process` looking for `next dev`/`next build`); a build that previously passed and now hangs at the banner with no compilation lines is environmental, not a regression.
@@ -241,23 +241,23 @@ Rules:
 - **Method:** A Node-native CDP harness (`lib.mjs` + step scripts in the agent temp dir) drove a headless Chrome (`--headless=new`, remote-debugging-port 9223, persistent profile) against the agent's dev server on `http://localhost:3001`. All checks were DOM-assertion based; screenshots saved to the temp `shots/` dir as evidence (this model cannot display images, so the user reviews the PNGs).
 - **Environment reality discovered:** The QA account's earlier "data workspace" (the one that contained the GitHub/synced-drift projects used in the first UAT) is no longer present in the database; the account only owns the freshly-created `QA Recheck` workspace with two fresh projects (`BP QA` with a v1 Blueprint, `QA Project` with a repo but no snapshot). Consequence: any fix that depends on a live GitHub connection or captured drift data could NOT be exercised end-to-end in the browser, because there is no stored GitHub credential to sync against (sync reads `connectorCredentials` scoped to the workspace).
 - **Verification results:**
-  - **#1 Landing CTAs** — PASS. Logged-out `/` shows "Get started" (→ `/signup`) and "Sign in" (→ `/login`); clicking each navigates to the correct route (L4 `/signup`, L5 `/login` verified with cookies cleared).
-  - **#2 No raw UUIDs in UI** — PASS. Visible `innerText` on `/projects`, `/connections`, and the Blueprint (v2) page contains no `uuid`-shaped strings; workspace switcher shows the friendly name (`QA Recheck …`), not the raw id.
-  - **#3 As-Built "No capture yet"** — PASS. Fresh no-snapshot project on `/as-built` renders HTTP 200 with the "No capture yet" empty state and an "Inspect latest" action; no "Application error" boundary and no "Something went wrong."
-  - **#4 Double-click Create → 1 row** — PASS. `doubleClick` on the project "Create project" produced exactly one table row (guarded by the projects action's rapid-double-submit guard).
-  - **#5 Blueprint lock → v1 / unlock → revision → v2 immediate** — PASS (after fixing the harness to type via CDP keystrokes; see below). Badge updates to `v1 · Locked` immediately with banner; "Edit" unlocks with banner; re-locking changed content opens the revision dialog; typing a reason and submitting archives → `v2 · Locked` immediately, banner "Blueprint locked as version 2.", and the reason appears in the Revision Log, no reload needed.
-  - **#6 Double-click Inspect dedupe** — BLOCKED at runtime (no GitHub/drift data), but verified in code + unit tests. `TraceLauncher.launch()` guards with `launchingRef` and `createInspectionRecord` is idempotent (unit test `inspect-engine.test.ts` "idempotency" passes). UI could not show live duplicate-free records without a connected repo.
-  - **#7 error.tsx graceful error page** — NOT exerciseable without intentionally breaking the dev server (out of scope for a no-code-change QA); the error boundary component and copy exist but were not live-triggered.
-  - **#8 GitHub OAuth scope `read:user`, no `repo`** — PASS. The GitHub authorize URL emitted by `/api/connectors/github/oauth` (captured via CDP network) is `…/login/oauth/authorize?…scope=read%3Auser…` with no `repo` in the scope. This matches the accepted fix (the earlier `repo` scope failure is logged separately as entry 13).
-  - **#9 Vercel/Sentry invalid token → friendly, no raw JSON** — PASS (friendly) / PARTIAL (copy). With an invalid token, "Verify & load" fails without leaking raw `API xxx`/`{"error"…}` JSON. Observed limitation: the dialog silently stays open and shows no explicit error message line to the user (the friendly phrasing exists in the code path but wasn't surfaced in this headless run); the fix's core requirement (no raw error leak) holds.
-  - **#10 Nonexistent GitHub repo sync → friendly error** — NOT exerciseable live (needs a GitHub connection token). The server path (`syncProjectAction` → `friendlyProviderMessage`) is covered by unit tests.
-  - **#11 Per-row "Inspect commit <sha7>" buttons** — PASS in code, BLOCKED at runtime. The buttons render per commit row in `drift-dashboard.tsx:299` when `inspectable`; with no commits synced ("No commits synced yet") there are no rows to host them.
-  - **#12 WebhookGuide** — BLOCKED at runtime. "Configure webhooks" only renders on a connected GitHub card; with no connection it is absent. The component (`webhook-guide.tsx`) and env-name copy exist in code.
+  - **#1 Landing CTAs** â€” PASS. Logged-out `/` shows "Get started" (â†’ `/signup`) and "Sign in" (â†’ `/login`); clicking each navigates to the correct route (L4 `/signup`, L5 `/login` verified with cookies cleared).
+  - **#2 No raw UUIDs in UI** â€” PASS. Visible `innerText` on `/projects`, `/connections`, and the Blueprint (v2) page contains no `uuid`-shaped strings; workspace switcher shows the friendly name (`QA Recheck â€¦`), not the raw id.
+  - **#3 As-Built "No capture yet"** â€” PASS. Fresh no-snapshot project on `/as-built` renders HTTP 200 with the "No capture yet" empty state and an "Inspect latest" action; no "Application error" boundary and no "Something went wrong."
+  - **#4 Double-click Create â†’ 1 row** â€” PASS. `doubleClick` on the project "Create project" produced exactly one table row (guarded by the projects action's rapid-double-submit guard).
+  - **#5 Blueprint lock â†’ v1 / unlock â†’ revision â†’ v2 immediate** â€” PASS (after fixing the harness to type via CDP keystrokes; see below). Badge updates to `v1 Â· Locked` immediately with banner; "Edit" unlocks with banner; re-locking changed content opens the revision dialog; typing a reason and submitting archives â†’ `v2 Â· Locked` immediately, banner "Blueprint locked as version 2.", and the reason appears in the Revision Log, no reload needed.
+  - **#6 Double-click Inspect dedupe** â€” BLOCKED at runtime (no GitHub/drift data), but verified in code + unit tests. `TraceLauncher.launch()` guards with `launchingRef` and `createInspectionRecord` is idempotent (unit test `inspect-engine.test.ts` "idempotency" passes). UI could not show live duplicate-free records without a connected repo.
+  - **#7 error.tsx graceful error page** â€” NOT exerciseable without intentionally breaking the dev server (out of scope for a no-code-change QA); the error boundary component and copy exist but were not live-triggered.
+  - **#8 GitHub OAuth scope `read:user`, no `repo`** â€” PASS. The GitHub authorize URL emitted by `/api/connectors/github/oauth` (captured via CDP network) is `â€¦/login/oauth/authorize?â€¦scope=read%3Auserâ€¦` with no `repo` in the scope. This matches the accepted fix (the earlier `repo` scope failure is logged separately as entry 13).
+  - **#9 Vercel/Sentry invalid token â†’ friendly, no raw JSON** â€” PASS (friendly) / PARTIAL (copy). With an invalid token, "Verify & load" fails without leaking raw `API xxx`/`{"error"â€¦}` JSON. Observed limitation: the dialog silently stays open and shows no explicit error message line to the user (the friendly phrasing exists in the code path but wasn't surfaced in this headless run); the fix's core requirement (no raw error leak) holds.
+  - **#10 Nonexistent GitHub repo sync â†’ friendly error** â€” NOT exerciseable live (needs a GitHub connection token). The server path (`syncProjectAction` â†’ `friendlyProviderMessage`) is covered by unit tests.
+  - **#11 Per-row "Inspect commit <sha7>" buttons** â€” PASS in code, BLOCKED at runtime. The buttons render per commit row in `drift-dashboard.tsx:299` when `inspectable`; with no commits synced ("No commits synced yet") there are no rows to host them.
+  - **#12 WebhookGuide** â€” BLOCKED at runtime. "Configure webhooks" only renders on a connected GitHub card; with no connection it is absent. The component (`webhook-guide.tsx`) and env-name copy exist in code.
 - **Harness bugs found and fixed during this round** (worth recording so they are not re-debugged next time):
   - `setInput()` dispatching `input`/`change` events at the element directly did not reliably commit to React `useState` for controlled textareas; the app's own disabled/enable state did not update. Switched to real CDP keystrokes (`Input.insertText` after `Ctrl+A`), then polled React's fiber `__reactProps.value` to confirm the value landed before clicking the action button. This was the root cause of the flaky BP4/BP5 results, not an app bug.
   - Unclosed headless tabs accumulated across repeated harness runs and saturated the browser session, causing the CDP harness to hang mid-run. Fix: close remaining `page` targets via `/json/close/<id>` between runs, and restart headless Chrome when it becomes unresponsive.
   - An in-page `fetch()` to the OAuth route cannot capture the GitHub authorize redirect (`cross-origin` fetch is blocked by CORS / the network tab); capture it with a dedicated CDP `Network.requestWillBeSent`/`responseReceived` listener on a second page target instead.
-- **What we learned:** (a) Headless browser QA is only as meaningful as the data available to it — fixes gated behind a live third-party connection cannot be proven in a fresh, disconnected environment; document which checks are code/test-verified vs. live-verified. (b) For React controlled inputs, prefer real keystrokes + fiber-value polling over synthetic `input` events. (c) Keep the headless session tidy (close tabs, restart Chrome) to avoid intermittent harness hangs that are unrelated to the app.
+- **What we learned:** (a) Headless browser QA is only as meaningful as the data available to it â€” fixes gated behind a live third-party connection cannot be proven in a fresh, disconnected environment; document which checks are code/test-verified vs. live-verified. (b) For React controlled inputs, prefer real keystrokes + fiber-value polling over synthetic `input` events. (c) Keep the headless session tidy (close tabs, restart Chrome) to avoid intermittent harness hangs that are unrelated to the app.
 ---
 
 ## 21. Projects page repository row does not update until reload after saving (UAT B3)
@@ -267,7 +267,7 @@ Rules:
 - **Problem:** UAT B3: after editing a project's repository URL via the in-row dialog and saving, the row's repository cell kept showing the old value until a full page reload, so the save appeared to do nothing.
 - **Cause:** `ProjectRepoDialog` saved through `updateProjectRepoAction` and then only called `onDone()` which issued `router.refresh()`. The table rendered straight from the server-provided `projects` props, so the visible row could not change until the server re-fetch completed (several seconds in dev), and any slower/errored refresh left the stale cell.
 - **Resolution:** `ProjectsPage` keeps a local `rows` state mirror of the project rows (re-synced from server props via a `useEffect`), and `ProjectRepoDialog` now receives an `onSaved(repoUrl)` callback that updates the matching row synchronously on success; `onDone()` still triggers `router.refresh()` for the server truth. Browser-verified on `/projects`: after Save the cell changed to the new URL within ~2.5s with no reload, the saved value matched after refresh, and the change was reverted afterwards.
-- **What we learned:** For row-level edits, a small optimistic client mirror is a cheap way to fix "nothing happened until reload" feedback � but it must re-sync whenever the server props change (depend on them in `useEffect`) and normalize the value (`trim() || null`) exactly like the server action does.
+- **What we learned:** For row-level edits, a small optimistic client mirror is a cheap way to fix "nothing happened until reload" feedback ï¿½ but it must re-sync whenever the server props change (depend on them in `useEffect`) and normalize the value (`trim() || null`) exactly like the server action does.
 
 ---
 
@@ -275,7 +275,7 @@ Rules:
 
 **Status:** RESOLVED (code change applied in the working tree; uncommitted).
 
-- **Problem:** UAT B5: on a connected project, after syncing commits via Drift, As-Built "Recent Commits" showed "No commits captured / Connect GitHub �"; a re-capture on As-Built later made the list appear, so the empty state was transiently wrong.
+- **Problem:** UAT B5: on a connected project, after syncing commits via Drift, As-Built "Recent Commits" showed "No commits captured / Connect GitHub ï¿½"; a re-capture on As-Built later made the list appear, so the empty state was transiently wrong.
 - **Cause:** `syncProjectAction` (`lib/actions/sync.ts`) stored the fetched commits only inside the snapshot JSON metadata (`{ commits, pulls: [] }`) and never called `upsertCommits`; `getAsBuiltAction` reads the normalized `commits` table. A Drift-only sync therefore left the table empty.
 - **Resolution:** (1) `syncProjectAction` now calls `upsertCommits(projectId, commits)` after normalization, so every Drift sync persists commits to the table; (2) `getAsBuiltAction` falls back to the newest snapshot's metadata commits via a new pure helper `commitsFromSnapshotMetadata` (`lib/utils/snapshot-commits.ts`) when the table is empty, so projects synced before this fix still display. Covered by new unit tests (`tests/unit/snapshot-commits.test.ts`, 4 cases). Live end-to-end verification is blocked: the QA account's current workspace has no stored GitHub credential, so "Sync now" returns "Connect GitHub first." (same environment limitation recorded in entry 20).
 - **What we learned:** Two data-producer paths existed (As-Built capture vs. Drift sync) and only one normalized writes into `commits`. Any producer that "shows commits" must either write the table or the reads must consult both sources; keep the fallback a pure, unit-testable function.
@@ -286,7 +286,7 @@ Rules:
 
 **Status:** RESOLVED (code change applied in the working tree; uncommitted).
 
-- **Problem:** UAT B6: with GitHub connected, a project with no synced data still showed "Connect GitHub and sync this project�", conflating "not connected" with "no data".
+- **Problem:** UAT B6: with GitHub connected, a project with no synced data still showed "Connect GitHub and sync this projectï¿½", conflating "not connected" with "no data".
 - **Cause:** `DriftView` (`lib/actions/sync.ts`) carried no connection information, so `DriftDashboard`'s empty state was a single hard-coded message that always pointed at connecting.
 - **Resolution:** `getDriftAction` now queries `connectorCredentials` (scoped to the access workspace; `some((c) => c.provider === "github")`) and returns `githubConnected`. The empty state branches: connected -> title "No data yet", "GitHub is connected. Sync this project to pull its commit history.", with a Sync now action; disconnected -> "Connect GitHub" with a link to `/connections`. Covered by a new unit test (`tests/unit/drift-emptystate.test.tsx`) asserting both branches. Browser: the disconnected branch was verified live (it now correctly instructs connecting); the connected branch requires the OAuth credential store and is therefore unit-test-verified only in this environment.
 - **What we learned:** Empty states that depend on external system state must receive that state from the server view instead of guessing from the absence of data.
@@ -299,7 +299,7 @@ Rules:
 
 - **Problem:** UAT D5: switching projects with the ProjectPicker on Blueprint / Drift / As-Built removed `ws=` from the URL, losing the workspace scoping for the target page load.
 - **Cause:** `ProjectPicker` built the navigation URL as `` `${basePath}?project=${id}` ``, discarding all incoming search params.
-- **Resolution:** The picker now reads `useSearchParams()`, copies them, sets `project`, and pushes the preserved param string (keeping `ws=` and any other query values). Browser-verified on `/drift`: after switching projects the URL retained both `project=�` and `ws=�`. (`usePersistedProject` already preserved params, so the picker was the only offending site.)
+- **Resolution:** The picker now reads `useSearchParams()`, copies them, sets `project`, and pushes the preserved param string (keeping `ws=` and any other query values). Browser-verified on `/drift`: after switching projects the URL retained both `project=ï¿½` and `ws=ï¿½`. (`usePersistedProject` already preserved params, so the picker was the only offending site.)
 - **What we learned:** When patching a URL with a new value, clone the existing search params rather than rebuilding the query string from scratch; audit sibling components that navigate the same routes for the same bug.
 
 ---
@@ -323,7 +323,7 @@ Rules:
 - **Problem:** During Round 3, after completing `pnpm build` the running dev server started returning Internal Server Error on `/as-built`, and its log filled with `ENOENT ... .next\static\development\_buildManifest.js.tmp.*` errors.
 - **Cause:** `next dev` and `next build` share the single `.next` directory. The build process wiped/replaced `static/development` while the dev server still held timers writing temp build-manifest files to it, so the dev server's cache became inconsistent and route compilation broke.
 - **Resolution:** Stopped the dev process, deleted `.next`, and restarted `next dev -p 3100`; the app rendered normally again and all QA checks passed on the fresh server.
-- **What we learned:** Never run `pnpm build` against a workspace with a live `next dev` instance — stop the dev server first (or isolate builds), then restart dev and re-verify. A post-build browser check is therefore always the last validation step.
+- **What we learned:** Never run `pnpm build` against a workspace with a live `next dev` instance â€” stop the dev server first (or isolate builds), then restart dev and re-verify. A post-build browser check is therefore always the last validation step.
 
 ---
 
@@ -357,3 +357,34 @@ Rules:
 - **What we learned:** Form/save/delete flows must be clicked with trusted `Input.dispatchMouseEvent` after scrolling the target into view; a fill that dispatches `input`/`change` via the native value setter does update React controlled state (button enabled as expected), but any click that lands outside the window silently no-ops. Always confirm the shot landed (visible state change or DB row) instead of trusting "click ok".
 
 ---
+
+## 30. CDP browser QA: a dialog triggered by a Server Action does not appear on short fixed sleeps â€” the action POST round-trip takes seconds
+
+**Status:** RESOLVED (operational; no code change).
+
+- **Problem:** During M4 browser QA, clicking the "Suggest revision" button (which awaits a Server Action and then opens a dialog) showed nothing after a fixed 2.5 s wait â€” no dialog, no overlay, despite the trusted click and the `POST /drift` reaching the server. Re-evaluating the DOM later showed no dialog at all.
+- **Cause:** The Server Action round-trip through the dev tunnel is slow (observed `POST` completion between 1.2 s and 4.5 s on a compiled page, plus the action's own DB reads via `getDriftAction`), and the dialog is only rendered after that async round-trip resolves. A fixed sleep shorter than the round-trip checks the DOM before the state update lands; the dialog appeared only after a longer wait (~8 s). The transient `GET /login` between the two POSTs was a dev-compile/auth-bounce artifact, not a code bug.
+- **Resolution:** Wait on observable UI state instead of a fixed sleep: after a trusted click, poll until the "Generatingâ€¦" label appears and then disappears, or until `[data-slot=dialog-content]` is in the DOM, with a generous retry budget. Confirm the result (dialog text, disabled Apply) rather than asserting after a timer.
+- **What we learned:** Server Action-triggered UI changes cannot be verified on short fixed sleeps in dev; automation must wait for the target state. This complements the trusted-click rules in entry #29.
+
+---
+
+## 31. Staged revision suggestion is consumed but the Blueprint editor shows the current Blueprint in dev â€” React StrictMode double-runs the reset effect
+
+**Status:** RESOLVED.
+
+- **Problem:** In the running app, "Review in Blueprint" staged a generated suggestion into `sessionStorage`, but the Blueprint editor opened with the current Blueprint instead of the suggested content. The unit test for the prefill passed, so prod was assumed fine while dev (where the report was reproduced) failed.
+- **Cause:** Next.js App Router enables React StrictMode in development, which mounts components twice: every effect runs, unmounts, and runs again on mount. Two effects in `BlueprintPage` are involved: the earlier-declared *reset* effect (deps `[blueprint?.version, blueprint?.isLocked]`) and the later *staged-apply* effect (deps `[projectId]`). In dev both run twice in the same commit. Pass 1 of the staged-apply effect read and removed the `sessionStorage` value and set the suggested content; pass 2 of the reset effect re-ran (StrictMode re-mount re-runs all effects regardless of deps) and overwrote `content` back to the current Blueprint. Production does not double-mount, so the fault was invisible in the prod build and missed by the non-StrictMode unit test.
+- **Resolution:** Add a `stagedKeyRef` guard. The reset effect early-returns when `stagedKeyRef.current === STAGING_KEY(projectId)`, and the staged-apply effect sets that ref to the staging key *before* calling `setState`, removes the stage, then clears the ref in a `queueMicrotask` so the guard only survives the synchronous StrictMode double-invoke window and does not suppress later legitimate resets (lock/unlock/project switch). The prefill test now renders inside `React.StrictMode` to reproduce the double-invoke in CI.
+- **What we learned:** Any effect that reads a consumed-once external store and another effect that resets local state will race in dev under StrictMode regardless of dependency arrays. Guard the mutual exclusion with a ref set before the consuming `setState`, and make the affected unit test render under `React.StrictMode`. This is the second StrictMode-derived bug in the flow (see also the trusted-click notes in entry #29); keep StrictMode active in tests for effect-synchronization UI.
+
+---
+
+## 32. Native redo (Ctrl+Y) stops working in the WYSIWYG editor after any React state flush
+
+**Status:** RESOLVED.
+
+- **Problem:** In the Blueprint WYSIWYG editor, bold/italic/formatting, then Ctrl+Z (undo) then Ctrl+Y (redo) did nothing: the formatting never came back. Undo worked; redo was silently dropped. Ctrl+C and Ctrl+X were unaffected.
+- **Cause:** Chrome drops the editor's redo entry when the editing host is re-rendered by React between the undo and the redo keystroke - even when the re-render changes nothing in the DOM. A battery of in-page experiments isolated it: native undo/redo works on a vanilla contentEditable in the same page; suppressing the app's input handler makes redo work; read-only and serialize-only handlers (no React call) keep redo working; but running serialize + onChange -> setState -> React commit drops redo every time. Deferring the flush with requestAnimationFrame alone did not help (the flush still commits before the later Ctrl+Y). The only working configurations were those where React never touches the editor host during the session.
+- **Resolution:** Wrap `MarkdownEditor` in `React.memo` whose comparator allows a re-render only when a `syncRequest` prop changes (bumped by `BlueprintPage` when an external value must apply, e.g. a staged revision or a Blueprint reset). Editing inputs change `value` but never re-render the host, so the native undo/redo stack survives. The parent still re-renders for live Lock-button state because only the editor element is skipped. The rAF deferral of `onChange` was kept so input settles, but it is not the fix on its own. Unit tests pass; browser verification with both real mouse focus and programmatic focus showed: bold -> Ctrl+Z -> Ctrl+Y restores the formatting and the Lock button reflects the document state.
+- **What we learned:** "Re-render but do not change the DOM" is still a re-render as far as an editing host's native history is concerned. ContentEditable components that keep their source of truth in React state must be memoized so the host is never committed while the user is editing; the parent can keep updating everything around them. Also, programmatic `el.focus()` changed `activeElement` in the CDP browser without firing any `focus` event, so focus-state-derived memoization is unreliable there; an explicit external "sync" request is deterministic.

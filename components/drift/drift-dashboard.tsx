@@ -20,6 +20,7 @@ import {
   YAxis,
 } from "recharts";
 import { syncProjectAction, type CommitRow, type DriftView } from "@/lib/actions/sync";
+import { createInspectionAction } from "@/lib/actions/inspect";
 import { deviationScore } from "@/lib/ai/deviation";
 import { deviationBand } from "@/lib/utils/deviation-band";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { FoundationAlertsCard } from "@/components/drift/foundation-alerts-card";
+import { SuggestRevision } from "@/components/drift/suggest-revision";
 import { cn } from "cn";
 
 function alignBand(blueprint: string | null, message: string): "aligned" | "minor" | "major" | "none" {
@@ -200,6 +202,9 @@ export function DriftDashboard({
                 {drift.thresholdExceeded ? "Inspect major drift" : "Inspect deviation"}
               </TraceLauncher>
             ) : null}
+            {drift.thresholdExceeded && drift.blueprintContent ? (
+              <SuggestRevision projectId={projectId} />
+            ) : null}
           </CardContent>
         </Card>
 
@@ -283,11 +288,30 @@ function CommitList({
   blueprint: string | null;
   projectId: string;
 }) {
+  const router = useRouter();
+  const [opening, setOpening] = React.useState<string | null>(null);
+
+  async function openInspect(sha: string) {
+    if (!projectId || opening) return;
+    setOpening(sha);
+    try {
+      const result = await createInspectionAction(projectId, null, sha);
+      if (result.ok) {
+        router.push(
+          `/drift/inspect?project=${encodeURIComponent(projectId)}&inspection=${encodeURIComponent(result.inspection.id)}`,
+        );
+      }
+    } finally {
+      setOpening(null);
+    }
+  }
+
   return (
     <ul className="divide-y divide-border">
       {rows.map((c) => {
         const band = alignBand(blueprint, c.message);
         const inspectable = band !== "aligned" && band !== "none";
+        const busyRow = opening === c.sha || (opening !== null && opening !== c.sha);
         return (
           <li key={c.sha ?? c.message} className="flex items-center gap-3 py-2.5">
             <span
@@ -310,15 +334,16 @@ function CommitList({
             <span className="shrink-0 text-xs text-muted-foreground">{c.author}</span>
             {inspectable ? (
               <span className="shrink-0">
-                <TraceLauncher
-                  projectId={projectId}
-                  commitSha={c.sha}
+                <Button
                   size="icon-sm"
                   variant="ghost"
-                  label={`Inspect commit ${c.sha.slice(0, 7)}`}
+                  onClick={() => openInspect(c.sha)}
+                  disabled={busyRow}
+                  aria-label={`Inspect commit ${c.sha.slice(0, 7)}`}
+                  title={`Inspect commit ${c.sha.slice(0, 7)}`}
                 >
-                  <SearchCheckIcon />
-                </TraceLauncher>
+                  {opening === c.sha ? <Loader2Icon className="animate-spin" /> : <SearchCheckIcon />}
+                </Button>
               </span>
             ) : null}
           </li>

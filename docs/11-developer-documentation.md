@@ -17,7 +17,7 @@ pnpm install
 
 # Set up environment variables (copy .env.example to .env.local)
 cp .env.example .env.local
-# Fill in the required API keys (GitHub, OpenAI, Supabase, etc.)
+# Fill in the required API keys (GitHub, OpenAI, NVIDIA, Supabase, etc.)
 
 # Set up the database
 pnpm db:push  # This pushes the Drizzle schema to your local DB

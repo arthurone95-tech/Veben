@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { blueprints, revisions } from "@/lib/db/schema";
@@ -151,6 +151,38 @@ export async function getBlueprintAction(
       createdAt: r.createdAt.toISOString(),
     })),
   };
+}
+
+export async function getRevisionAction(
+  projectId: string,
+  revisionId: string,
+): Promise<BlueprintRevision | null> {
+  const userId = await requireUserId();
+  const access = await getProjectWithAccess(userId, projectId);
+  if (!access) return null;
+
+  const [row] = await db
+    .select({
+      id: revisions.id,
+      reason: revisions.reason,
+      previousContent: revisions.previousContent,
+      newContent: revisions.newContent,
+      createdAt: revisions.createdAt,
+    })
+    .from(revisions)
+    .innerJoin(blueprints, eq(blueprints.id, revisions.blueprintId))
+    .where(and(eq(blueprints.projectId, projectId), eq(revisions.id, revisionId)))
+    .limit(1);
+
+  return row
+    ? {
+        id: row.id,
+        reason: row.reason,
+        previousContent: row.previousContent,
+        newContent: row.newContent,
+        createdAt: row.createdAt.toISOString(),
+      }
+    : null;
 }
 
 function touchCache() {

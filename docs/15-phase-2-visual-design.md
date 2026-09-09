@@ -105,7 +105,7 @@ Existing: Button, Badge, Card, Dialog, Input, Label, Textarea, Select, Skeleton,
 
 ## 5. Out of Scope (Phase 3+ — do not design/build)
 
-Foundation rules engine, OpenAI revision automation, embeddings Deviation rework, PostHog, our-own Sentry, Playwright E2E, Stripe, Resend, member/RBAC, History nav, Inngest, provider OAuth integrations, general animations polish.
+Foundation rules engine, NVIDIA revision automation, embeddings Deviation rework, PostHog, our-own Sentry, Playwright E2E, Stripe, Resend, member/RBAC, History nav, Inngest, provider OAuth integrations, general animations polish.
 
 ## 6. User Flows
 

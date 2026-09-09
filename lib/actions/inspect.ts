@@ -243,6 +243,62 @@ export async function getInspectionAction(inspectionId: string) {
   };
 }
 
+export interface InspectionPageView {
+  id: string;
+  projectId: string | null;
+  source: string;
+  commitSha: string | null;
+  resolved: boolean;
+  resolvedReason: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  nodes: TraceNode[];
+  reasoning: { text: string; attachedAt: string } | null;
+  commit: { sha: string; message: string; author: string } | null;
+}
+
+/** Full detail of a stored inspection for the dedicated inspect page
+ *  (/drift/inspect), including the linked commit for the hero. */
+export async function getInspectionPageAction(
+  projectId: string,
+  inspectionId: string,
+): Promise<InspectionPageView | null> {
+  const userId = await requireUserId();
+  const access = await getProjectWithAccess(userId, projectId);
+  if (!access) return null;
+
+  const row = (
+    await db
+      .select()
+      .from(inspections)
+      .where(and(eq(inspections.id, inspectionId), eq(inspections.projectId, projectId)))
+      .limit(1)
+  )[0];
+  if (!row) return null;
+
+  const commitRow = row.commitSha
+    ? (await db.select().from(commits).where(eq(commits.sha, row.commitSha)).limit(1))[0]
+    : null;
+
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    source: row.source,
+    commitSha: row.commitSha,
+    resolved: row.resolved,
+    resolvedReason: row.resolvedReason,
+    resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    nodes: ((row.traceGraph as { nodes?: unknown } | null)?.nodes ?? []) as TraceNode[],
+    reasoning: ((row.traceGraph as { reasoning?: unknown } | null)?.reasoning ?? null) as
+      | { text: string; attachedAt: string }
+      | null,
+    commit: commitRow
+      ? { sha: commitRow.sha, message: commitRow.message, author: commitRow.author }
+      : null,
+  };
+}
+
 /** Attach optional manual prompt/reasoning evidence to an inspection. */
 export async function attachPromptEvidenceAction(inspectionId: string, evidence: string) {
   const userId = await requireUserId();
