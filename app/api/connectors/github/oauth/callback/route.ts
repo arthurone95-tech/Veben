@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 import { connectorCredentials } from "@/lib/db/schema";
 import { githubConnector } from "@/lib/connectors/github";
 import { encryptSecret } from "@/lib/connectors/credentials";
+import { trackEvent } from "@/lib/analytics/server";
+import { APP_EVENTS } from "@/lib/analytics/events";
 
 const STATE_COOKIE = "veben_gh_oauth_state";
 
@@ -40,7 +42,7 @@ export async function GET(request: Request) {
 
   const user = await getUser();
   const workspace = user ? await getOwnedWorkspaceOrNull(user.id, pending.workspaceId) : null;
-  if (!workspace) {
+  if (!user || !workspace) {
     cookieStore.delete(STATE_COOKIE);
     return NextResponse.redirect(new URL("/login", request.url));
   }
@@ -74,6 +76,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/connections?error=oauth_failed", request.url));
   }
 
+  trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "github" }, user.id);
   cookieStore.delete(STATE_COOKIE);
   return NextResponse.redirect(
     new URL(`/connections?ws=${pending.workspaceId}&connected=1`, request.url),

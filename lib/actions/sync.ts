@@ -15,6 +15,8 @@ import { decryptSecret } from "@/lib/connectors/credentials";
 import { friendlyProviderMessage } from "@/lib/connectors/errors";
 import { deviationScore } from "@/lib/ai/deviation";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
+import { trackEvent } from "@/lib/analytics/server";
+import { APP_EVENTS } from "@/lib/analytics/events";
 
 export interface DriftPoint {
   at: string;
@@ -129,6 +131,7 @@ export async function syncProjectAction(
 
   await scanFoundationSafely(projectId, commits, snapshot.id);
 
+  trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
   revalidatePath("/drift");
   return { ok: true, deviation: score, band, commits: commits.length };
 }

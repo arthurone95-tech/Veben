@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { trackClientEvent } from "@/components/providers/posthog-provider";
+import { APP_EVENTS } from "@/lib/analytics/events";
 
 const STATUS_DOT: Record<TraceNode["status"], string> = {
   ok: "var(--on-track)",
@@ -87,6 +89,7 @@ export function TraceLauncher({
     setTrace(null);
     setActionError(null);
     setLoading(true);
+    trackClientEvent(APP_EVENTS.INSPECT_LAUNCHED);
     try {
       if (inspectionId) {
         const row = await getInspectionAction(inspectionId);

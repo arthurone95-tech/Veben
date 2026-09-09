@@ -344,3 +344,16 @@ Rules:
 - **Cause:** Drizzle 0.45 emits an INSERT that names every schema column, sending `default` for any column not supplied, and a SELECT that enumerates all mapped columns. The QA database had only migrations `0000`-`0002` applied, so the new `created_at` column and the `foundation_violations` table from migration `0003` were missing. The dev server had been started from code that already included `0003`, so the app's runtime schema was ahead of the deployed schema.
 - **Resolution:** Applied migration `0003` to the QA database (`DATABASE_URL` loaded from `.env.local` into the process environment, then `pnpm db:migrate`). After that, rule add/toggle/delete, the Drift alerts card, and the As-Built breach banner all worked in-browser.
 - **What we learned:** Before any browser QA of a milestone that ships a new migration, apply that migration to the QA database first; otherwise every action touching the new table or columns fails even though the code, lint, tests, and type-check are clean.
+
+---
+
+## 29. CDP browser QA: synthetic clicks never submit forms and off-viewport clicks silently hit nothing
+
+**Status:** RESOLVED (operational; no code change).
+
+- **Problem:** During M2 browser QA, dispatching a synthetic `MouseEvent` on the "Add rule" submit button did nothing, and later "trusted" CDP `Input.dispatchMouseEvent` clicks also appeared to do nothing: no server action fired, no POST logged, and nothing was added or deleted through the UI.
+- **Cause:** Two separate traps. (1) A synthetic `dispatchEvent(new MouseEvent("click"))` is untrusted, so it does not trigger the browser's default action, and server-action/`onSubmit` forms never submit from it. (2) The CDP `xclick` helper reads `getBoundingClientRect()` but does not scroll, so element centers below/right of the visible viewport produced impossible coordinates (e.g. `y=941` in an 800px viewport); a click dispatched outside the window is silently dropped, no element receives it.
+- **Resolution:** Use a trusted CDP click at an element-center that is guaranteed visible: `scrollIntoView({ block:'center' })` first, then clamp the coordinates to `viewport - margin`, and optionally verify with `document.elementFromPoint()` that the target is actually under the point. This is how the add/delete foundation rule cycle was finally verified in-browser (row persisted, then row deleted, confirmed at the DB).
+- **What we learned:** Form/save/delete flows must be clicked with trusted `Input.dispatchMouseEvent` after scrolling the target into view; a fill that dispatches `input`/`change` via the native value setter does update React controlled state (button enabled as expected), but any click that lands outside the window silently no-ops. Always confirm the shot landed (visible state change or DB row) instead of trusting "click ok".
+
+---

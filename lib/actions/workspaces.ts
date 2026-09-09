@@ -6,6 +6,8 @@ import { db } from "@/lib/db";
 import { workspaces } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getOwnedWorkspaceOrNull, getOwnedWorkspaces } from "@/lib/db/access";
+import { trackEvent } from "@/lib/analytics/server";
+import { APP_EVENTS } from "@/lib/analytics/events";
 
 const CreateWorkspaceSchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(100),
@@ -21,6 +23,7 @@ export async function createWorkspaceAction(input: { name: string }) {
     .values({ name: parsed.data.name, ownerId: userId })
     .returning();
 
+  trackEvent(APP_EVENTS.WORKSPACE_CREATED, {}, userId);
   revalidatePath("/projects");
   return { ok: true as const, workspace: { id: workspace.id, name: workspace.name } };
 }

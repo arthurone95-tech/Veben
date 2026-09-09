@@ -8,6 +8,8 @@ import { blueprints, revisions } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
+import { trackEvent } from "@/lib/analytics/server";
+import { APP_EVENTS } from "@/lib/analytics/events";
 
 const LockBlueprintSchema = z.object({
   projectId: z.string().uuid(),
@@ -65,6 +67,7 @@ export async function lockBlueprintAction(input: {
       reason: "Initial Blueprint",
     });
     touchCache();
+    trackEvent(APP_EVENTS.BLUEPRINT_LOCKED, { version: 1 }, userId);
     return { ok: true as const, version: 1 };
   }
 
@@ -88,8 +91,13 @@ export async function lockBlueprintAction(input: {
     reason,
   });
 
-  touchCache();
-  return { ok: true as const, version: created.version };
+touchCache();
+    trackEvent(
+      created.version > 1 ? APP_EVENTS.BLUEPRINT_REVISION : APP_EVENTS.BLUEPRINT_LOCKED,
+      { version: created.version },
+      userId,
+    );
+    return { ok: true as const, version: created.version };
 }
 
 export async function unlockBlueprintAction(projectId: string) {

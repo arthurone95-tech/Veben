@@ -9,6 +9,8 @@ import { requireUserId } from "./auth";
 import { getOwnedWorkspaceOrNull, getProjectWithAccess } from "@/lib/db/access";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
 import { deviationBand } from "@/lib/utils/deviation-band";
+import { trackEvent } from "@/lib/analytics/server";
+import { APP_EVENTS } from "@/lib/analytics/events";
 
 const CreateProjectSchema = z.object({
   workspaceId: z.string().uuid(),
@@ -62,6 +64,7 @@ export async function createProjectAction(input: {
     .returning();
 
   projectCreateWindow.set(dedupeKey, { at: Date.now() });
+  trackEvent(APP_EVENTS.PROJECT_CREATED, {}, userId);
   revalidatePath("/projects");
   revalidatePath("/blueprint");
   return { ok: true as const, project: { id: project.id, name: project.name } };
