@@ -40,17 +40,30 @@ function charGrams(tokensA: string[], tokensB: string[], n = 3): number {
   let dot = 0;
   let normA = 0;
   let normB = 0;
-  const max = Math.max(a.size, b.size);
-  for (const [g, count] of a) {
-    dot += count * (b.get(g) ?? 0);
-    normA += count * count;
+  let inter = 0;
+  let union = 0;
+  const all = new Map(a);
+  for (const [g] of b) if (!all.has(g)) all.set(g, 0);
+  for (const [g, countA] of a) {
+    const countB = b.get(g) ?? 0;
+    dot += countA * countB;
+    normA += countA * countA;
+    inter += Math.min(countA, countB);
   }
   for (const [, count] of b) normB += count * count;
-  if (normA === 0 || normB === 0 || max === 0) return 0;
+  for (const [g] of all) {
+    const countA = a.get(g) ?? 0;
+    const countB = b.get(g) ?? 0;
+    union += Math.max(countA, countB);
+  }
+  if (normA === 0 || normB === 0) return 0;
   const cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB));
-  // Normalize by n-gram set overlap so very short texts don't top out.
-  const jacGrams = dot / (a.size + b.size - dot || 1);
-  return 0.6 * cosine + 0.4 * jacGrams;
+  // True multiset Jaccard (Σmin/Σmax) so repeated trigrams stay bounded in [0,1].
+  const jacGrams = union === 0 ? 0 : inter / union;
+  // Clamp each component before blending so no negative or >1 artifact survives.
+  const c = Math.min(1, Math.max(0, cosine));
+  const j = Math.min(1, Math.max(0, jacGrams));
+  return 0.6 * c + 0.4 * j;
 }
 
 /** Jaccard overlap of word sets. Bounded [0,1]. */

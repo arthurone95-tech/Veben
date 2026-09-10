@@ -48,6 +48,15 @@ describe("deviationScore", () => {
     expect(score!).toBeGreaterThanOrEqual(0);
     expect(score!).toBeLessThanOrEqual(1);
   });
+
+  it("scores identical text as ~0 deviation even with repeated trigrams (charGrams artifact fixed)", () => {
+    // Long blueprint with heavily repeated trigrams used to drive jacGrams negative.
+    const bp =
+      "# Veben\n\n# Veben is a we**_b application_** for managing projects and tracking how closely their implementation matches their written intent. Users authenticate (including via GitHub OAuth), organize work into workspaces, and manage projects within them. Each project has a Blueprint describing its intent, and Veben surfaces drift between that intent and the project's actual commit history. The app supports external connections (e.g., GitHub, Supabase-backed database with TLS) and provides a stable, themeable UI with persistent project selection.\n\n## The system should be easy to use, secure, and reliable.";
+    const again = semanticSimilarity(bp, bp);
+    expect(again?.similarity).toBe(1);
+    expect(deviationScore(bp, [bp])).toBeCloseTo(0, 5);
+  });
 });
 
 describe("deviationBand", () => {

@@ -436,13 +436,25 @@ Rules:
 
 ## 38. M5 calibration control: the lexical `charGrams` formula returns a negative overlap for text with repeated trigrams (identical text scores ~0.66 deviation)
 
-**Status:** INVESTIGATED (finding logged during Step 2 calibration). No algorithm change made.
+**Status:** RESOLVED (see entry 39 for the applied fix). Finding logged during Step 2 calibration; investigation-only follow-up confirmed the reproduction, then the fix was authorized and applied.
 
 - **Problem:** While calibrating the embeddings engine against the real NVIDIA model (Step 2 of the authorized M5 follow-up), a control case compared the real Veben Blueprint (v4) against itself. Expected ~0 deviation; observed lexical deviation **0.659** (identical input). The embeddings control was correct (`1.0` similarity / `0.000` deviation), confirming the harness end-to-end.
 - **Cause:** In `charGrams` (`lib/ai/deviation.ts`), the Jaccard term uses `jacGrams = dot / (a.size + b.size - dot || 1)` where `dot` is the **weighted** trigram overlap (`Σ count·count`), but `a.size`/`b.size` are the number of **distinct** trigrams. For text that repeats trigrams, `Σ cnt²` can exceed `2·|distinct|`, driving the denominator negative and `jacGrams` below zero. For the 63-token real Blueprint the repeated trigrams produced `charGrams = 0.6·cos + 0.4·jac ≈ 0.6 − 1.46 ≈ −0.46`), so even with `wordOverlap = 1` the blended similarity lands at `0.55·1 + 0.45·(−0.46) = 0.341` → deviation `0.659`. `semanticSimilarity` clamps only the final `overlap` into `[0,1]`, not the intermediate `charGrams`, so the negative survives.
 - **Impact:** Lexical similarity is understated for any Blueprint/commit pair where the Blueprint (the longest text) repeats trigrams — i.e. essentially always. This inflates the already near-saturating lexical deviation (see entry 14) and explains part of why lexical scores sit so high (~0.96) while embeddings give a much flatter, better-separated scale.
 - **Resolution:** None applied (out of scope; would change the Phase-1 documented heuristic). Options if ever authorized: compute `jacGrams` with count-weighted sums (`dot / (normA + normB − dot)`) or clamp `charGrams` to `[0,1]` before blending. This is a reportable calibration finding, not a code change.
 - **What we learned:** A control case that scores a document against itself is the cheapest possible check of a similarity formula's sanity. Weighted-vs-set sizes in a Jaccard ratio are not interchangeable; when the weighted sum can exceed twice the set size, the ratio loses its bounds. Any future threshold calibration must be judged relative to this lexical artifact (near-zero overlap floor) rather than assuming lexical ~0 for aligned text.
+
+---
+
+## 39. Fix for the lexical `charGrams` negative-overlap artifact: true multiset Jaccard + per-component clamping
+
+**Status:** RESOLVED (authorized Phase 1 follow-up; replaces the broken Jaccard term and bounds each component).
+
+- **Problem:** The Phase 1 lexical `charGrams` term could return values outside `[0,1]` — negative for text with repeated trigrams and greater than 1 when the denominator was small but positive. This understated similarity for essentially every real Blueprint/commit pair (see entry 38).
+- **Cause:** The old `jacGrams = dot / (a.size + b.size - dot || 1)` mixed a count-weighted `dot` (`Σ cntₐ·cnt_b`) with distinct-set sizes (`a.size`, `b.size`). For repeated trigrams the denominator went negative; for low-overlap text it stayed positive but tiny, inflating the ratio above 1. The final `[0,1]` clamp only masked the inflation, never the negative.
+- **Resolution:** Replaced the term with a true multiset Jaccard `jacGrams = Σ min(cntₐ, cnt_b) / Σ max(cntₐ, cnt_b)` (mathematically bounded to `[0,1]` for any inputs), and clamped each component (`cosine`, `jacGrams`) to `[0,1]` before the `0.6`/`0.4` blend inside `charGrams` (lib/ai/deviation.ts). The blend weights (0.55 word overlap / 0.45 char grams), the thresholds, the embeddings engine, and all banding were left unchanged. Identical text now yields similarity `1.0` / deviation `0` (verified: real Blueprint v4 against itself → `charGrams = 1`, deviation `0`).
+- **Verification:** Added a regression test in `tests/unit/deviation.test.ts` (long, trigram-heavy Blueprint compared to itself → similarity `1`, deviation ≈ `0`). Full deviation suites pass: `deviation.test.ts` (9 tests) + `deviation-v2.test.ts` (18 tests), and the overall suite remains green (179 tests, +1 regression test). Type-check (exit 0) and per-file eslint clean.
+- **What we learned:** (a) A multiset Jaccard must be built from `Σmin/Σmax`, never from a weighted dot over set sizes — those do not cancel. (b) Sticking with count-weighted cosine + multiset Jaccard keeps the Phase 1 heuristic unchanged in spirit while making `charGrams` a proper bounded similarity. (c) The 96%-deviation finding (entry 14) is a separate vocabulary-mismatch artifact (`wordOverlap = 0`), not this bug; both were verified independently.
 
 ---
 
