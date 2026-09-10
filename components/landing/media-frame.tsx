@@ -1,0 +1,67 @@
+"use client";
+
+import Image from "next/image";
+import { useState } from "react";
+import { cn } from "cn";
+
+export function MediaFrame({
+  kind,
+  src,
+  alt = "",
+  label,
+  hint,
+  className,
+}: {
+  kind: "image" | "video";
+  src: string;
+  alt?: string;
+  label: string;
+  hint: string;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div
+      className={cn(
+        "relative aspect-video w-full overflow-hidden rounded-xl border border-white/15 bg-[#0d2f5e] shadow-2xl shadow-black/40 motion-reduce:transition-none",
+        className
+      )}
+    >
+      <div className="flex h-7 items-center gap-1.5 border-b border-white/10 bg-white/5 px-3">
+        <span className="size-2 rounded-full bg-white/15" />
+        <span className="size-2 rounded-full bg-white/15" />
+        <span className="size-2 rounded-full bg-white/15" />
+      </div>
+      <div className="absolute inset-0 top-7">
+        {failed ? (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-6 text-center">
+            <p className="text-xs font-medium tracking-wide text-[#e6a32f]">{label}</p>
+            <p className="max-w-xs text-xs text-white/45">{hint}</p>
+          </div>
+        ) : kind === "image" ? (
+          <Image
+            src={src}
+            alt={alt}
+            fill
+            unoptimized
+            sizes="(min-width: 768px) 50vw, 100vw"
+            className="object-cover object-top"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <video
+            src={src}
+            className="h-full w-full object-cover object-top"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="none"
+            onError={() => setFailed(true)}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
