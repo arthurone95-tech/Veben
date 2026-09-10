@@ -15,7 +15,7 @@
 | **Database** | PostgreSQL (Supabase) |
 | **ORM / Query Builder** | Drizzle ORM |
 | **Authentication** | Supabase Auth (Email, Google, GitHub OAuth) |
-| **AI / LLM** | NVIDIA API (revision suggestions, P3 M4) + OpenAI Embeddings (Deviation, P3 M5) |
+| **AI / LLM** | NVIDIA API (revision suggestions, P3 M4) + NVIDIA embeddings NIM (Deviation, P3 M5) |
 | **Background Jobs** | Inngest |
 | **Hosting** | Vercel (Frontend/API) + Supabase (DB/Auth) |
 | **Monitoring (App)** | Sentry |
@@ -65,8 +65,8 @@ GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 
 External APIs
-OPENAI_API_KEY= (Deviation embeddings, P3 M5)
-NVIDIA_API_KEY= (revision suggestions, P3 M4)
+NVIDIA_EMBEDDING_API_KEY= (Deviation embeddings, P3 M5 — implemented; gated by DEVIATION_EMBEDDINGS_ENABLED + NVIDIA_EMBEDDING_* config)
+NVIDIA_REVISION_API_KEY= (revision suggestions, P3 M4)
 VERCEL_API_TOKEN=
 SENTRY_AUTH_TOKEN=
 

@@ -8,6 +8,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  vector,
 } from "drizzle-orm/pg-core";
 
 export const workspaces = pgTable("workspaces", {
@@ -190,8 +191,28 @@ export const deviations = pgTable("deviations", {
     .references(() => snapshots.id),
   score: doublePrecision("score").notNull(),
   thresholdExceeded: boolean("threshold_exceeded").notNull().default(false),
+  /** Comparison method actually used to compute this score (M5 consistency fix). */
+  method: text("method").notNull().default("lexical"),
   triggeredInspectionId: uuid("triggered_inspection"),
 });
+
+/**
+ * Embedding cache for the M5 Deviation rework (docs/16 decision 7).
+ * A deterministic content hash keys each row so a blueprint or commit message
+ * is embedded at most once per model — bounding OpenAI cost across syncs.
+ */
+export const deviationEmbeddings = pgTable(
+  "deviation_embeddings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    model: text("model").notNull(),
+    dim: integer("dim").notNull(),
+    contentHash: text("content_hash").notNull(),
+    vector: vector("vector", { dimensions: 2048 }).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("deviation_embeddings_model_content_idx").on(t.model, t.contentHash)],
+);
 
 export const connectorCredentials = pgTable("connector_credentials", {
   id: uuid("id").defaultRandom().primaryKey(),

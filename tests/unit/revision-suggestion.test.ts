@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  NVIDIA_BASE_URL_DEFAULT,
-  NVIDIA_MODEL_DEFAULT,
+  NVIDIA_REVISION_BASE_URL_DEFAULT,
+  NVIDIA_REVISION_MODEL_DEFAULT,
   RevisionUnavailableError,
   buildRevisionMessages,
   extractSuggestion,
@@ -65,22 +65,32 @@ describe("extractSuggestion", () => {
 describe("resolveNvidiaConfig", () => {
   it("returns the safe defaults when no environment variables are set", () => {
     expect(resolveNvidiaConfig({})).toEqual({
-      baseUrl: NVIDIA_BASE_URL_DEFAULT,
-      model: NVIDIA_MODEL_DEFAULT,
+      provider: "nvidia",
+      baseUrl: NVIDIA_REVISION_BASE_URL_DEFAULT,
+      model: NVIDIA_REVISION_MODEL_DEFAULT,
     });
   });
 
-  it("reads NVIDIA_BASE_URL and NVIDIA_MODEL from the environment", () => {
+  it("reads NVIDIA_REVISION_BASE_URL and NVIDIA_REVISION_MODEL from the environment", () => {
     expect(
       resolveNvidiaConfig({
-        NVIDIA_BASE_URL: "https://proxy.example/v1",
-        NVIDIA_MODEL: "custom/model",
+        NVIDIA_REVISION_PROVIDER: "nvidia",
+        NVIDIA_REVISION_BASE_URL: "https://proxy.example/v1",
+        NVIDIA_REVISION_MODEL: "custom/model",
       }),
-    ).toEqual({ baseUrl: "https://proxy.example/v1", model: "custom/model" });
+    ).toEqual({
+      provider: "nvidia",
+      baseUrl: "https://proxy.example/v1",
+      model: "custom/model",
+    });
+  });
+
+  it("honors a custom provider label", () => {
+    expect(resolveNvidiaConfig({ NVIDIA_REVISION_PROVIDER: "acme" }).provider).toBe("acme");
   });
 
   it("normalizes a trailing slash on the base URL", () => {
-    expect(resolveNvidiaConfig({ NVIDIA_BASE_URL: "https://proxy.example/v1/" }).baseUrl).toBe(
+    expect(resolveNvidiaConfig({ NVIDIA_REVISION_BASE_URL: "https://proxy.example/v1/" }).baseUrl).toBe(
       "https://proxy.example/v1",
     );
   });
@@ -100,10 +110,10 @@ describe("requestRevisionSuggestion", () => {
     expect(result).toEqual({ content: "Revised intent", reason: "Team pivoted" });
 
     const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(`${NVIDIA_BASE_URL_DEFAULT}/chat/completions`);
+    expect(url).toBe(`${NVIDIA_REVISION_BASE_URL_DEFAULT}/chat/completions`);
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer nvk-test");
     const body = JSON.parse(init.body as string);
-    expect(body.model).toBe(NVIDIA_MODEL_DEFAULT);
+    expect(body.model).toBe(NVIDIA_REVISION_MODEL_DEFAULT);
     expect(body.stream).toBe(false);
     expect(body.messages[0].role).toBe("system");
     expect(body.messages[1].role).toBe("user");

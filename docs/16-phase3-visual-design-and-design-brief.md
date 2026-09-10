@@ -14,7 +14,7 @@ Design basis: this brief is a delta over the approved Phase 1/2 design system. N
 5. **Own Sentry:** implement in Phase 3; separate from the Sentry connector (which reads external Sentry data); credentials supplied at implementation time.
 6. **Playwright/E2E:** dedicated Supabase test project; designed seeding/reset strategy; no dependence on production data.
 7. **Embeddings storage:** prefer Supabase/Postgres `pgvector`; verify pgvector support in the current Supabase DB before writing the migration; do not silently substitute JSON/float arrays unless pgvector cannot be used.
-8. **NVIDIA model for revision suggestions:** plain `fetch` client against NVIDIA's OpenAI-compatible chat-completions endpoint (no OpenAI SDK); provider, base URL, and model isolated behind environment variables (`NVIDIA_API_KEY`, `NVIDIA_BASE_URL`, `NVIDIA_MODEL`) so the model can change later without rewriting the feature.
+8. **NVIDIA model for revision suggestions:** plain `fetch` client against NVIDIA's OpenAI-compatible chat-completions endpoint (no OpenAI SDK); provider, base URL, and model isolated behind dedicated environment variables (`NVIDIA_REVISION_PROVIDER`, `NVIDIA_REVISION_API_KEY`, `NVIDIA_REVISION_BASE_URL`, `NVIDIA_REVISION_MODEL`, default model `moonshotai/kimi-k3`) so the model can change later without rewriting the feature.
 
 ## 1. Non-Negotiable Constraints (unchanged from docs/13, docs/15)
 
@@ -81,8 +81,10 @@ Emphasized in copy and behavior: generation is opt-in, output is previewed, and 
 
 - The user continues to see the existing Deviation Score %, band pill, and Trend chart. **No new UI terminology.**
 - When embeddings are enabled and available, scoring is silent — same surface, same semantics, improved measure.
-- When embeddings are unavailable (key missing, API failure, or feature off), the engine falls back to the current lexical algorithm and the Deviation card shows a single muted caption: "Comparisons use basic lexical fallback." This is the only transparency affordance; it disappears when embeddings are active.
-- Band thresholds are unchanged in both modes. No new badge, no new label, no legend.
+- When embeddings are unavailable (key missing, API failure, or feature off), the engine falls back to the current lexical algorithm and the Deviation card shows a single muted caption: "Comparisons use basic lexical fallback." This is the only transparency affordance; it disappears when embeddings are active. Both the caption and the per-commit alignment dots are driven by the method actually used for the stored score (`deviations.method`), not by whether embedding configuration merely exists.
+- **Band thresholds (approved M5 calibration, method-specific):** when embeddings scoring is in use the bands are **On-Track/Aligned < 58%**, **Minor 58–75%**, **Major > 75%** (embedding results must NOT be read against the old Phase 1 20%/50% bands). The Phase 1 lexical fallback keeps its original bands (< 20% on-track, 20–50% minor, ≥ 50% major). Banding is method-aware end-to-end: the stored score's `deviations.method` selects the thresholds for the headline, the trend, and the per-commit dots (`lib/utils/deviation-band.ts`). No new badge, no new label, no legend — the same pill renders "On Track / Minor / Major".
+- **Evidence scope (unchanged):** Deviation measures the semantic alignment of the *available commit-message evidence* against the Blueprint — it does NOT measure direct alignment of the implementation/code, diffs, deployments, or runtime data. Commit messages are the sole evidence compared. A high or low score therefore reflects what was *stated* in commit messages, not what the code literally does.
+- **Sync vs capture (as built, documented):** a manual Drift Sync (`syncProjectAction`) may evaluate up to 25 commit messages from the GitHub API. An As-Built Capture (`captureProjectSnapshot`) evaluates the *deployed commit's message only* when a live deployment matches a known commit, otherwise it falls back to all fetched commit messages. The two flows therefore do not always compare the same amount of evidence, which is an expected difference between them, not a correctness problem.
 
 ## 5. Foundation Violations (presentation)
 
@@ -151,10 +153,10 @@ Required journeys:
 ## 12. Backend / Data Boundaries (for design traceability)
 
 - Foundation: `foundation_violations` table (migration `0003`) + evaluation hooked into capture/sync/webhook processing — flag-only, never blocking.
-- Embeddings: `pgvector` column strategy after verifying support; migration `0004`+ as needed; embedding cache to bound OpenAI cost.
+- Embeddings: `pgvector` column strategy after verifying support; migration `0004`+ as needed; embedding cache to bound NVIDIA cost.
 - Revision suggestions: no new table; on-demand generation; staged prefill only.
 - PostHog/Sentry: configuration + instrumentation only, no schema impact.
-- Env (secrets, never committed): `OPENAI_API_KEY`, `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`, `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`; `.env.example` placeholders updated at implementation.
+- Env (secrets, never committed): `NVIDIA_EMBEDDING_API_KEY` (or `OPENAI_EMBEDDING_*` when not on NVIDIA), `NVIDIA_REVISION_API_KEY`, `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`, `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`; `.env.example` placeholders updated at implementation.
 
 ## 13. Implementation Milestones (proposed order)
 
@@ -162,7 +164,7 @@ Required journeys:
 - **M2 PostHog:** provider init, page-view + event hooks, privacy review.
 - **M3 Own Sentry:** `@sentry/nextjs` instrumentation + config; deliberate-error verification.
 - **M4 NVIDIA revision suggestions:** `lib/ai/revisions.ts`, Drift action + dialog + Blueprint prefill, tests (unit + component + mocked E2E).
-- **M5 Embeddings Deviation v2:** pgvector verification gate → migration, `lib/ai/deviation.ts` v2 + fallback + cache, test recalibration, env-gated.
+- **M5 Embeddings Deviation v2:** pgvector verification gate → migration, `lib/ai/deviation.ts` v2 + fallback + cache, test recalibration, env-gated. — **COMPLETED** (migration `0004`, `lib/engine/deviation-v2.ts` computeDeviation + cache, lexical fallback caption). Initial implementation used OpenAI (`text-embedding-3-small`, 1536 dims); reworked for NVIDIA (`nvidia/nemotron-3-embed-1b`, native 2048 dims, `NVIDIA_EMBEDDING_*` env vars) per the M4/M5 provider decision.
 - **M6 Playwright + CI:** config, seed/reset scripts, journeys above, `.github/workflows/ci.yml`.
 - **M7 Full validation:** 83+ existing tests, lint, type-check, build, browser QA harness, docs/14 entries, commit (when explicitly authorized).
 
@@ -171,6 +173,6 @@ Each milestone lands green independently; the Deviation algorithm changes (M5), 
 ## 14. Open Questions (genuine, non-blocking)
 
 1. **Icon disposition** (from the pre-design investigation): the three deleted icons (`ficon-light.png`, `icon-lightv.png`, `vicon-dark.png`) are unreferenced; `ficon-light.png` is a downscaled duplicate of the in-use `icon-light.png`. Recommend leaving them deleted and committing the removal. Confirm.
-2. **pgvector availability** in the Supabase project is an implementation gate for M5 (decision 7 already covers the required behavior).
+2. **pgvector availability** in the Supabase project is an implementation gate for M5 (decision 7 already covers the required behavior). — **RESOLVED**: the `vector` extension is available in the QA Supabase DB; it was enabled and migration `0004` applied (verified with an insert/select round-trip of a full-dimension vector). Embedding width is the provider model's native dimension: `nvidia/nemotron-3-embed-1b` requires 2048 (1536 is rejected with HTTP 400), so the `deviation_embeddings.vector` column is `vector(2048)`.
 3. NVIDIA/PostHog/Sentry API keys and the Sentry project are **user-supplied at their milestones** (secrets entered by the user, never pasted into the conversation).
 4. E2E test Supabase project access must be provided at M6 (credentials handled directly by the user).

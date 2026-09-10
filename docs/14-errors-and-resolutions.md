@@ -388,3 +388,71 @@ Rules:
 - **Cause:** Chrome drops the editor's redo entry when the editing host is re-rendered by React between the undo and the redo keystroke - even when the re-render changes nothing in the DOM. A battery of in-page experiments isolated it: native undo/redo works on a vanilla contentEditable in the same page; suppressing the app's input handler makes redo work; read-only and serialize-only handlers (no React call) keep redo working; but running serialize + onChange -> setState -> React commit drops redo every time. Deferring the flush with requestAnimationFrame alone did not help (the flush still commits before the later Ctrl+Y). The only working configurations were those where React never touches the editor host during the session.
 - **Resolution:** Wrap `MarkdownEditor` in `React.memo` whose comparator allows a re-render only when a `syncRequest` prop changes (bumped by `BlueprintPage` when an external value must apply, e.g. a staged revision or a Blueprint reset). Editing inputs change `value` but never re-render the host, so the native undo/redo stack survives. The parent still re-renders for live Lock-button state because only the editor element is skipped. The rAF deferral of `onChange` was kept so input settles, but it is not the fix on its own. Unit tests pass; browser verification with both real mouse focus and programmatic focus showed: bold -> Ctrl+Z -> Ctrl+Y restores the formatting and the Lock button reflects the document state.
 - **What we learned:** "Re-render but do not change the DOM" is still a re-render as far as an editing host's native history is concerned. ContentEditable components that keep their source of truth in React state must be memoized so the host is never committed while the user is editing; the parent can keep updating everything around them. Also, programmatic `el.focus()` changed `activeElement` in the CDP browser without firing any `focus` event, so focus-state-derived memoization is unreliable there; an explicit external "sync" request is deterministic.
+
+---
+
+## 33. M5 embeddings: drizzle-kit generated migrations do not enable the pgvector extension, and `vector(1536)` enforces exact dimensions
+
+**Status:** RESOLVED.
+
+- **Problem:** During M5 (embeddings Deviation rework), `drizzle-kit generate` produced migration `0004` with a `vector(1536)` column but no extension setup. Applying it as-is would have failed on any database where pgvector is not already enabled. A first round-trip probe also inserted a 4-dimension vector and was rejected.
+- **Cause:** drizzle-kit does not emit `CREATE EXTENSION` for pgvector-backed columns; the extension must be enabled out-of-band (Supabase ships it available but it still has to be created). The `vector(1536)` column type enforces the declared dimensionality, so shorter test vectors are correctly rejected by the database.
+- **Resolution:** Add `CREATE EXTENSION IF NOT EXISTS "vector";` at the top of migration `0004` (end-to-end idempotent). Pushed the migration to the QA database and verified: the `vector` extension is registered, `deviation_embeddings` exists, and an insert/select round-trip of a full 1536-dimension vector preserves float values exactly (run inside a transaction and rolled back so no residue remained).
+- **What we learned:** Treat an extension-backed column as two steps — DDL for the column and DDL for its extension — and always validate against the real database with a dimension-correct round-trip. The `vector(N)` column is a strong implicit guard on embedding width; embedders must be configured to match "N" exactly. (Original probe used OpenAI `text-embedding-3-small`, 1536; the final M5 provider/model is NVIDIA `nvidia/nemotron-3-embed-1b`, 2048 — see entry 34.)
+
+---
+
+## 34. M5 provider switch: NVIDIA `nvidia/nemotron-3-embed-1b` rejects every embedding dimension except its native 2048
+
+**Status:** RESOLVED.
+
+- **Problem:** During the M5 NVIDIA rework, the verified embedding model (`nvidia/nemotron-3-embed-1b`) was expected to match the old `deviation_embeddings` schema. The pgvector column was `vector(1536)` and the config default assumed 1536 dimensions.
+- **Cause:** The model's native output is a 2048-dimensional vector. NVIDIA's `/v1/embeddings` endpoint returns HTTP 400 (`dimensions must be one of 2048`) for any other value, and dynamic-reduction dimensions are not supported for this model. The API also requires an `input_type` field (`passage` for documents, `query` for queries); both Blueprint and commit messages are scored as `passage` here.
+- **Resolution:** Track the model's native dimension precisely: the migration column is now `vector(2048)`, `EMBEDDING_DIM_DEFAULT` is 2048, and the request body sends `input_type: "passage"`. The provider/endpoint/model/API key were also moved to dedicated per-function variables (`NVIDIA_EMBEDDING_PROVIDER`, `NVIDIA_EMBEDDING_API_KEY`, `NVIDIA_EMBEDDING_BASE_URL`, `NVIDIA_EMBEDDING_MODEL`) so the key is never shared with the revision model and each can change independently. M4's revision config was migrated in lockstep to the `NVIDIA_REVISION_*` prefix (default model `moonshotai/kimi-k3`).
+- **What we learned:** Before writing a migration, pin the exact embedding width from the provider's model card — OpenAI-sized assumptions (1536) do not transfer to NVIDIA's embedding lineup. Keep one env prefix per AI function so provider/model rotation for one feature cannot disturb another.
+
+---
+
+## 35. Pre-existing dev servers on :3000/:3100 returned 500 on every route while a fresh isolated dev server served the same code fine
+
+**Status:** RESOLVED (operational; verification switch).
+
+- **Problem:** While verifying the new landing page (`components/landing/landing-page.tsx`), `Invoke-WebRequest` to `http://localhost:3000/` and `http://localhost:3100/` returned `500 Internal Server Error` (plain-text body) on **every** route (`/`, `/login`, `/blueprint`), so the change could not be verified against the running servers. Earlier in the same environment both servers had served routes normally.
+- **Cause:** Not fully determined. The two long-running `next dev --turbopack` instances share `.next` and its persistent cache (see entries 18 and 26); both had been running for a long time and were started from a different working-tree state, so their internal caches were stale/inconsistent relative to the current code. The 500s were not caused by the new landing code: the same working tree served HTTP 200 on a freshly started isolated dev server on port 3999 (`node node_modules/next/dist/bin/next dev --turbopack -p 3999`), which recompiled the new component from scratch with no errors, verified in the rendered HTML (hero text, "Get started" CTA, connector copy present).
+- **Resolution:** Verified against the fresh isolated dev server instead of the stale ones, then shut that test server down. No code or environment change was required; no routes were actually broken, the stale long-running servers were simply not a trustworthy verification surface anymore.
+- **What we learned:** A long-running dev server can silently degrade to "500 everything" while a fresh server on the same code is healthy; when a dev server starts returning 500 on all routes including static/login ones, do not debug the app code first — verify against a freshly started isolated `next dev` on a spare port before touching anything. Also, with concurrent agents sharing the workspace, never trust a dev server whose start time predates your changes.
+
+---
+
+## 36. QA DB round-trip "rolled back" leaked test rows: `postgres.begin()` COMMITS on success, it does not roll back
+
+**Status:** RESOLVED (data cleaned; verification corrected).
+
+- **Problem:** During the M5 NVIDIA controlled test, a "round-trip inside a transaction, rolled back" DB check actually left test rows in the QA `deviation_embeddings` table. The initial test then reported "rows left: 4" instead of 0, and an earlier 2048-dim round-trip had silently committed one row too.
+- **Cause:** The `postgres` (postgres.js) driver's `sql.begin(cb)` starts a transaction that **commits automatically when the callback resolves**, and only rolls back if the callback throws. The verification scripts relied on `begin` to give a rollback semantics, so on success every insert was committed. The table was empty before the tests, so all four detected rows were confirmed to be test residue (one literal `qa-roundtrip-2048` hash + the three embeddings test texts).
+- **Resolution:** Deleted exactly the test rows by their known content hashes and verified `deviation_embeddings` returned to 0 rows. For future write-verification use an explicit `savepoint` or delete-only pattern (INSERT then DELETE in the same connection), or `throw` from the `begin` callback to trigger the actual rollback.
+- **What we learned:** `begin()` is commit-on-success, not rollback-on-success. A test that wants "no residue" must either use a throw-to-rollback transaction or verify-and-delete; never assume the driver rolled back because the script printed a "rolled back" label. After any DB write verification, always re-query the table and confirm the row count matches the pre-test state.
+---
+
+## 38. M5 calibration control: the lexical `charGrams` formula returns a negative overlap for text with repeated trigrams (identical text scores ~0.66 deviation)
+
+**Status:** INVESTIGATED (finding logged during Step 2 calibration). No algorithm change made.
+
+- **Problem:** While calibrating the embeddings engine against the real NVIDIA model (Step 2 of the authorized M5 follow-up), a control case compared the real Veben Blueprint (v4) against itself. Expected ~0 deviation; observed lexical deviation **0.659** (identical input). The embeddings control was correct (`1.0` similarity / `0.000` deviation), confirming the harness end-to-end.
+- **Cause:** In `charGrams` (`lib/ai/deviation.ts`), the Jaccard term uses `jacGrams = dot / (a.size + b.size - dot || 1)` where `dot` is the **weighted** trigram overlap (`Σ count·count`), but `a.size`/`b.size` are the number of **distinct** trigrams. For text that repeats trigrams, `Σ cnt²` can exceed `2·|distinct|`, driving the denominator negative and `jacGrams` below zero. For the 63-token real Blueprint the repeated trigrams produced `charGrams = 0.6·cos + 0.4·jac ≈ 0.6 − 1.46 ≈ −0.46`), so even with `wordOverlap = 1` the blended similarity lands at `0.55·1 + 0.45·(−0.46) = 0.341` → deviation `0.659`. `semanticSimilarity` clamps only the final `overlap` into `[0,1]`, not the intermediate `charGrams`, so the negative survives.
+- **Impact:** Lexical similarity is understated for any Blueprint/commit pair where the Blueprint (the longest text) repeats trigrams — i.e. essentially always. This inflates the already near-saturating lexical deviation (see entry 14) and explains part of why lexical scores sit so high (~0.96) while embeddings give a much flatter, better-separated scale.
+- **Resolution:** None applied (out of scope; would change the Phase-1 documented heuristic). Options if ever authorized: compute `jacGrams` with count-weighted sums (`dot / (normA + normB − dot)`) or clamp `charGrams` to `[0,1]` before blending. This is a reportable calibration finding, not a code change.
+- **What we learned:** A control case that scores a document against itself is the cheapest possible check of a similarity formula's sanity. Weighted-vs-set sizes in a Jaccard ratio are not interchangeable; when the weighted sum can exceed twice the set size, the ratio loses its bounds. Any future threshold calibration must be judged relative to this lexical artifact (near-zero overlap floor) rather than assuming lexical ~0 for aligned text.
+
+---
+
+## 37. M5 review: per-commit Drift dots and the caption did not use the method actually used for the stored score
+
+**Status:** RESOLVED.
+
+- **Problem:** During the M5 code review, two consistency defects surfaced. (1) The Drift headline score is stored once per sync from `computeDeviation` (lexical or embeddings depending on configuration at sync time), but the per-commit alignment dots were computed client-side in `CommitList` with `alignBand`, which always ran the Phase 1 lexical `deviationScore` - so with embeddings enabled the headline could read 73% while matching commits lit up as "aligned" using the lexical heuristic. (2) The captions ("Comparisons use basic lexical fallback.") and `DriftView.deviationMethod` were derived from `embeddingComparisonAvailable()`, i.e. from whether embedding configuration *could* run, not from the method that actually produced the stored/displayed score.
+- **Cause:** `deviations` had no column recording which method produced each score, and the per-commit band was computed in the browser where embeddings cannot run. `getDriftAction` reported config availability instead of the stored row's method.
+- **Resolution:** Added `deviations.method` (text, not-null, default `lexical`; migration `0005` generated and applied to QA - all 8 existing rows correctly backfilled to `lexical` because M5 was never enabled). Sync and capture now persist the `method` returned by `computeDeviation`. `getDriftAction` reads the latest row's stored `method`, uses it for `deviationMethod`, and computes per-commit bands server-side with the new `deviationForMessages` (lib/engine/deviation-v2.ts) so the dots use exactly the method the headline used (embedding failures fall back to lexical per message, mirroring `computeDeviation`). `drift-dashboard.tsx` no longer computes bands client-side; `CommitRow.band` is now server-computed.
+- **What we learned:** "Which method is available" and "which method actually ran" are different questions; record the method on the row that stores the score and drive all UI from it. Client-side recomputation of a metric that can be produced with a server-only method will diverge the moment configurations differ.
+
+---

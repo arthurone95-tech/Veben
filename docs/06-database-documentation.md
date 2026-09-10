@@ -55,6 +55,7 @@
 - `snapshot_id` (uuid, fk -> snapshots)
 - `score` (float) *-- 0 to 1 (1 = total drift)*
 - `threshold_exceeded` (boolean)
+- `method` (text) *-- 'lexical' or 'embeddings': the comparison method actually used to compute this score*
 - `triggered_inspection` (uuid, nullable -> inspections)
 
 ### `inspections` (Causal Unraveling)

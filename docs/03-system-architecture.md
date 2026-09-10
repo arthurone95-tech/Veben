@@ -39,7 +39,7 @@ Veben is a **monolithic web application** (for V1) structured with a clear separ
    - Fetches latest commit via GitHub Connector.
    - Fetches latest deployment via Vercel Connector.
    - Fetches errors via Sentry Connector.
-   - Calculates semantic Deviation (OpenAI Embedding comparison).
+   - Calculates semantic Deviation (NVIDIA embeddings NIM comparison).
    - Stores snapshot as "As-Built".
 5. **Alert:** If Deviation > threshold or Foundation violated, update dashboard in real-time (SSE/WebSockets fallback to polling).
 6. **Inspect:** User clicks "Inspect" on a deviation. Engine triggers a reverse graph-walk (trace) to link the runtime error back to the original prompt hash.

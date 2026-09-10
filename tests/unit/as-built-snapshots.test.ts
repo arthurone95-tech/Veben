@@ -63,8 +63,8 @@ describe("buildAsBuiltSnapshotRows · full/short SHA deployment linking (Round 3
     const rows = buildAsBuiltSnapshotRows(
       [SNAP("s1", FULL_A)],
       [
-        { id: "dev_new", snapshotId: "s1", score: 0.62, thresholdExceeded: true, triggeredInspectionId: null },
-        { id: "dev_old", snapshotId: "s1", score: 0.1, thresholdExceeded: false, triggeredInspectionId: null },
+        { id: "dev_new", snapshotId: "s1", score: 0.62, thresholdExceeded: true, method: "lexical", triggeredInspectionId: null },
+        { id: "dev_old", snapshotId: "s1", score: 0.1, thresholdExceeded: false, method: "lexical", triggeredInspectionId: null },
       ],
       [],
     );
@@ -76,7 +76,7 @@ describe("buildAsBuiltSnapshotRows · full/short SHA deployment linking (Round 3
   it("ignores deviations for other snapshots", () => {
     const rows = buildAsBuiltSnapshotRows(
       [SNAP("s1", FULL_A)],
-      [{ id: "dev_other", snapshotId: "s2", score: 0.9, thresholdExceeded: true, triggeredInspectionId: null }],
+      [{ id: "dev_other", snapshotId: "s2", score: 0.9, thresholdExceeded: true, method: "lexical", triggeredInspectionId: null }],
       [],
     );
     expect(rows[0].deviation).toBeNull();

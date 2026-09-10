@@ -138,7 +138,7 @@ export async function getProjectsOverviewAction(workspaceId: string) {
     rows.map(async (project) => {
       const bp = await getLatestBlueprint(project.id);
       const dev = await db
-        .select({ score: deviations.score, at: snapshots.capturedAt })
+        .select({ score: deviations.score, method: deviations.method, at: snapshots.capturedAt })
         .from(deviations)
         .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
         .where(eq(snapshots.projectId, project.id))
@@ -151,7 +151,7 @@ export async function getProjectsOverviewAction(workspaceId: string) {
         blueprintVersion: bp?.version ?? null,
         isLocked: bp?.isLocked ?? false,
         latestScore: dev[0]?.score ?? null,
-        latestBand: dev[0] ? deviationBand(dev[0].score) : null,
+        latestBand: dev[0] ? deviationBand(dev[0].score, dev[0].method === "embeddings" ? "embeddings" : "lexical") : null,
         latestAt: dev[0]?.at.toISOString() ?? null,
       };
     }),

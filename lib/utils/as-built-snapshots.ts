@@ -49,7 +49,7 @@ export function buildAsBuiltSnapshotRows(
       deployedAt: matched?.deployedAt ? matched.deployedAt.toISOString() : null,
       deviation: deviation?.score ?? null,
       deviationId: deviation?.id ?? null,
-      band: deviation ? deviationBand(deviation.score) : null,
+      band: deviation ? deviationBand(deviation.score, deviation.method === "embeddings" ? "embeddings" : "lexical") : null,
     };
   });
 }

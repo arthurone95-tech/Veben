@@ -3,16 +3,18 @@
  *
  * Veben's Phase 3 revision suggestions call NVIDIA's OpenAI-compatible
  * chat-completions endpoint over a plain `fetch` client (no OpenAI SDK).
- * Provider, endpoint, and model are isolated behind environment variables so
- * the model can be swapped without touching the feature code:
+ * Provider, endpoint, and model are isolated behind dedicated environment
+ * variables so they can be swapped independently of the embeddings config:
  *
- *   NVIDIA_API_KEY     - required NVIDIA API key (user-supplied)
- *   NVIDIA_BASE_URL    - endpoint base URL (default NVIDIA integrated API)
- *   NVIDIA_MODEL       - model id (default below)
+ *   NVIDIA_REVISION_PROVIDER   - provider label (default "nvidia")
+ *   NVIDIA_REVISION_API_KEY    - required NVIDIA API key (user-supplied)
+ *   NVIDIA_REVISION_BASE_URL   - endpoint base URL (default NVIDIA integrated API)
+ *   NVIDIA_REVISION_MODEL      - model id (default below)
  *
- * `NVIDIA_BASE_URL` and `NVIDIA_MODEL` are explicitly configurable at
- * runtime/configuration time through `process.env` (e.g. `.env.local`). If a
- * variable is absent the safe default is used — see `resolveNvidiaConfig`.
+ * `NVIDIA_REVISION_BASE_URL` and `NVIDIA_REVISION_MODEL` are explicitly
+ * configurable at runtime/configuration time through `process.env` (e.g.
+ * `.env.local`). If a variable is absent the safe default is used — see
+ * `resolveNvidiaConfig`.
  *
  * Every non-success path raises `RevisionUnavailableError`; the server action
  * maps it to the single user-friendly "unavailable" state. This module never
@@ -21,26 +23,29 @@
 
 import { z } from "zod";
 
-export const NVIDIA_BASE_URL_DEFAULT = "https://integrate.api.nvidia.com/v1";
-export const NVIDIA_MODEL_DEFAULT = "meta/llama-3.3-70b-instruct";
+export const NVIDIA_REVISION_BASE_URL_DEFAULT = "https://integrate.api.nvidia.com/v1";
+export const NVIDIA_REVISION_MODEL_DEFAULT = "moonshotai/kimi-k3";
+export const NVIDIA_REVISION_PROVIDER_DEFAULT = "nvidia";
 
 export interface NvidiaEnvConfig {
+  provider: string;
   baseUrl: string;
   model: string;
 }
 
 /**
- * Resolves the NVIDIA endpoint configuration from environment variables,
- * falling back to the safe defaults when a variable is absent. Lets the owner
- * swap the model or endpoint via `.env.local` without touching application
- * code. Never exposed to the client bundle (no NEXT_PUBLIC_*).
+ * Resolves the NVIDIA revision endpoint configuration from environment
+ * variables, falling back to the safe defaults when a variable is absent. Lets
+ * the owner swap the model or endpoint via `.env.local` without touching
+ * application code. Never exposed to the client bundle (no NEXT_PUBLIC_*).
  */
 export function resolveNvidiaConfig(
   env: Record<string, string | undefined> = process.env,
 ): NvidiaEnvConfig {
-  const baseUrl = (env.NVIDIA_BASE_URL ?? NVIDIA_BASE_URL_DEFAULT).replace(/\/+$/, "");
-  const model = env.NVIDIA_MODEL ?? NVIDIA_MODEL_DEFAULT;
-  return { baseUrl, model };
+  const provider = env.NVIDIA_REVISION_PROVIDER ?? NVIDIA_REVISION_PROVIDER_DEFAULT;
+  const baseUrl = (env.NVIDIA_REVISION_BASE_URL ?? NVIDIA_REVISION_BASE_URL_DEFAULT).replace(/\/+$/, "");
+  const model = env.NVIDIA_REVISION_MODEL ?? NVIDIA_REVISION_MODEL_DEFAULT;
+  return { provider, baseUrl, model };
 }
 
 export interface RevisionSuggestion {
@@ -165,8 +170,8 @@ export async function requestRevisionSuggestion(
   if (!apiKey) throw new RevisionUnavailableError("nvidia_not_configured");
 
   const { system, user } = buildRevisionMessages(ctx.blueprint, ctx.commitMessages);
-  const baseUrl = (ctx.baseUrl ?? NVIDIA_BASE_URL_DEFAULT).replace(/\/+$/, "");
-  const model = ctx.model ?? NVIDIA_MODEL_DEFAULT;
+  const baseUrl = (ctx.baseUrl ?? NVIDIA_REVISION_BASE_URL_DEFAULT).replace(/\/+$/, "");
+  const model = ctx.model ?? NVIDIA_REVISION_MODEL_DEFAULT;
   const fetchImpl = ctx.fetchImpl ?? fetch;
 
   let res: Response;

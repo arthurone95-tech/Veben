@@ -21,6 +21,7 @@ const emptyDrift = {
   commits: [],
   blueprintVersion: 1,
   blueprintContent: null,
+  deviationMethod: "lexical" as "lexical" | "embeddings",
   violations: [],
 };
 

@@ -28,7 +28,7 @@ const {
   upsertDeployments,
   upsertErrorGroups,
   getLatestBlueprint,
-  deviationScore,
+  computeDeviation,
 } = vi.hoisted(() => ({
   githubFetchData: vi.fn(),
   githubNormalize: vi.fn(),
@@ -42,7 +42,7 @@ const {
   upsertDeployments: vi.fn(),
   upsertErrorGroups: vi.fn(),
   getLatestBlueprint: vi.fn(),
-  deviationScore: vi.fn(),
+  computeDeviation: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ db: dbMock }));
@@ -71,7 +71,7 @@ vi.mock("@/lib/connectors/sentry", () => ({
 vi.mock("@/lib/connectors/credentials", () => ({ decryptSecret }));
 vi.mock("@/lib/db/upserts", () => ({ upsertCommits, upsertDeployments, upsertErrorGroups }));
 vi.mock("@/lib/db/blueprint-utils", () => ({ getLatestBlueprint }));
-vi.mock("@/lib/ai/deviation", () => ({ deviationScore }));
+vi.mock("@/lib/engine/deviation-v2", () => ({ computeDeviation }));
 
 const PROJECT = { id: "p1", workspaceId: "ws1", repoUrl: "https://github.com/octocat/Hello-World" };
 const FULL_COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -99,7 +99,7 @@ describe("captureProjectSnapshot · provider failure handling (Round 3)", () => 
     (sentryNormalize ).mockReturnValue({});
     (decryptSecret ).mockResolvedValue("token");
     (getLatestBlueprint ).mockResolvedValue(null);
-    (deviationScore ).mockResolvedValue(0.61);
+    (computeDeviation ).mockResolvedValue({ score: 0.61, method: "embeddings" });
   });
 
   it("returns not_connected when GitHub has no credentials (no snapshot recorded)", async () => {
@@ -231,7 +231,7 @@ describe("captureProjectSnapshot · provider failure handling (Round 3)", () => 
     (sentryNormalize ).mockReturnValue({ errorGroups: ERROR_GROUPS });
     (getLatestBlueprint ).mockResolvedValue({ id: "bp1", content: "line one\nline two", version: 2 });
     selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: "dpl_1", metadata: {}, capturedAt: new Date() }]);
-    selectQueue.push([{ id: "dev1", snapshotId: "snap1", score: 0.61, thresholdExceeded: true }]);
+    selectQueue.push([{ id: "dev1", snapshotId: "snap1", score: 0.61, thresholdExceeded: false }]);
 
     const result = await captureProjectSnapshot("p1");
 
@@ -241,7 +241,8 @@ describe("captureProjectSnapshot · provider failure handling (Round 3)", () => 
       expect(result.unavailable).toEqual([]);
       expect(result.deviation).toBeCloseTo(0.61);
       expect(result.deviationId).toBe("dev1");
-      expect(result.band).toBe("major");
+      // 0.61 = 61% with method=embeddings → Minor (58–75) under M5 bands.
+      expect(result.band).toBe("minor");
     }
   });
 

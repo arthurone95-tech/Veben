@@ -1,0 +1,1 @@
+ALTER TABLE "deviations" ADD COLUMN "method" text DEFAULT 'lexical' NOT NULL;

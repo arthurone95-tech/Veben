@@ -21,8 +21,6 @@ import {
 } from "recharts";
 import { syncProjectAction, type CommitRow, type DriftView } from "@/lib/actions/sync";
 import { createInspectionAction } from "@/lib/actions/inspect";
-import { deviationScore } from "@/lib/ai/deviation";
-import { deviationBand } from "@/lib/utils/deviation-band";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -35,14 +33,6 @@ import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { FoundationAlertsCard } from "@/components/drift/foundation-alerts-card";
 import { SuggestRevision } from "@/components/drift/suggest-revision";
 import { cn } from "cn";
-
-function alignBand(blueprint: string | null, message: string): "aligned" | "minor" | "major" | "none" {
-  if (!blueprint) return "none";
-  const score = deviationScore(blueprint, [message]);
-  if (score === null) return "none";
-  const band = deviationBand(score);
-  return band === "on-track" ? "aligned" : band;
-}
 
 export function DriftDashboard({
   projects,
@@ -205,6 +195,9 @@ export function DriftDashboard({
             {drift.thresholdExceeded && drift.blueprintContent ? (
               <SuggestRevision projectId={projectId} />
             ) : null}
+            {drift.deviationMethod === "lexical" ? (
+              <p className="text-xs text-muted-foreground">Comparisons use basic lexical fallback.</p>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -271,7 +264,7 @@ export function DriftDashboard({
           {drift.commits.length === 0 ? (
             <p className="text-sm text-muted-foreground">No commits synced yet.</p>
           ) : (
-            <CommitList rows={drift.commits} blueprint={drift.blueprintContent} projectId={projectId} />
+            <CommitList rows={drift.commits} projectId={projectId} />
           )}
         </CardContent>
       </Card>
@@ -281,11 +274,9 @@ export function DriftDashboard({
 
 function CommitList({
   rows,
-  blueprint,
   projectId,
 }: {
   rows: CommitRow[];
-  blueprint: string | null;
   projectId: string;
 }) {
   const router = useRouter();
@@ -309,7 +300,7 @@ function CommitList({
   return (
     <ul className="divide-y divide-border">
       {rows.map((c) => {
-        const band = alignBand(blueprint, c.message);
+        const band = c.band;
         const inspectable = band !== "aligned" && band !== "none";
         const busyRow = opening === c.sha || (opening !== null && opening !== c.sha);
         return (

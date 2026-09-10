@@ -13,8 +13,8 @@ import { githubConnector } from "@/lib/connectors/github";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
 import { decryptSecret } from "@/lib/connectors/credentials";
 import { friendlyProviderMessage } from "@/lib/connectors/errors";
-import { deviationScore } from "@/lib/ai/deviation";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
+import { computeDeviation, deviationForMessages } from "@/lib/engine/deviation-v2";
 import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 
@@ -29,6 +29,8 @@ export interface CommitRow {
   message: string;
   author: string;
   timestamp: string;
+  /** Per-commit alignment band, computed server-side with the active method. */
+  band: "aligned" | "minor" | "major" | "none";
 }
 
 export interface FoundationViolationView {
@@ -51,6 +53,8 @@ export interface DriftView {
   blueprintVersion: number | null;
   blueprintContent: string | null;
   githubConnected: boolean;
+  /** Which deviation measure is active ("embeddings" vs lexical fallback). */
+  deviationMethod: "embeddings" | "lexical";
   violations: FoundationViolationView[];
 }
 
@@ -109,7 +113,7 @@ export async function syncProjectAction(
   // immediately (previously they only lived inside the snapshot metadata).
   await upsertCommits(projectId, commits);
 
-  const score = deviationScore(blueprint.content, commits.map((c) => c.message));
+  const { score, method } = await computeDeviation(blueprint.content, commits.map((c) => c.message));
   if (score === null) return { ok: false, code: "no_data", error: "No commit messages to compare." };
 
   const latestCommit = commits[0];
@@ -122,11 +126,12 @@ export async function syncProjectAction(
     })
     .returning();
 
-  const band = deviationBand(score);
+  const band = deviationBand(score, method);
   await db.insert(deviations).values({
     snapshotId: snapshot.id,
     score,
     thresholdExceeded: band === "major",
+    method,
   });
 
   await scanFoundationSafely(projectId, commits, snapshot.id);
@@ -139,8 +144,13 @@ export async function syncProjectAction(
 interface LatestDeviationRow {
   score: number;
   thresholdExceeded: boolean;
+  method: string;
   capturedAt: Date;
   snapshotId: string;
+}
+
+function deviationMethodOf(value: unknown): "embeddings" | "lexical" {
+  return value === "embeddings" ? "embeddings" : "lexical";
 }
 
 /** Dashboard data (docs/07 GET /projects/:id/deviations). */
@@ -157,6 +167,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     blueprintVersion: null,
     blueprintContent: null,
     githubConnected: false,
+    deviationMethod: "lexical",
     violations: [],
   };
   if (!access) return empty;
@@ -171,6 +182,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     .select({
       score: deviations.score,
       thresholdExceeded: deviations.thresholdExceeded,
+      method: deviations.method,
       capturedAt: snapshots.capturedAt,
       snapshotId: snapshots.id,
     })
@@ -186,7 +198,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     .map((r) => ({
       at: r.capturedAt.toISOString(),
       score: r.score,
-      band: deviationBand(r.score),
+      band: deviationBand(r.score, deviationMethodOf(r.method)),
     }));
 
   const latest = latestRows[0];
@@ -203,7 +215,20 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
   const latestSnapshot = latest
     ? await db.select().from(snapshots).where(eq(snapshots.id, latest.snapshotId)).limit(1)
     : [];
-  const commits = parseCommits(metadataCommits(latestSnapshot[0]?.metadata));
+  const parsedCommits = parseCommits(metadataCommits(latestSnapshot[0]?.metadata));
+  // Per-commit alignment must use the same method that produced the stored
+  // headline score (M5 consistency fix: previously the dots always ran the
+  // lexical heuristic client-side even when the headline was embeddings-based).
+  const activeMethod = deviationMethodOf(latest?.method);
+  let commits: CommitRow[] = parsedCommits.map((c) => ({ ...c, band: "none" }));
+  if (blueprint && parsedCommits.length > 0) {
+    const { scores } = await deviationForMessages(
+      blueprint.content,
+      parsedCommits.map((c) => c.message),
+      activeMethod,
+    );
+    commits = parsedCommits.map((c, i) => ({ ...c, band: bandFromScore(scores[i] ?? null, activeMethod) }));
+  }
 
   const violationRows = await db
     .select({
@@ -238,7 +263,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
 
   return {
     latestScore: latest?.score ?? null,
-    band: latest ? deviationBand(latest.score) : null,
+    band: latest ? deviationBand(latest.score, activeMethod) : null,
     thresholdExceeded: latest?.thresholdExceeded ?? false,
     latestDeviationId: latestDeviationRow?.id ?? null,
     history,
@@ -246,8 +271,15 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     blueprintVersion: blueprint?.version ?? null,
     blueprintContent: blueprint?.content ?? null,
     githubConnected,
+    deviationMethod: activeMethod,
     violations,
   };
+}
+
+function bandFromScore(score: number | null, method: "lexical" | "embeddings"): CommitRow["band"] {
+  if (score === null) return "none";
+  const band = deviationBand(score, method);
+  return band === "on-track" ? "aligned" : band;
 }
 
 function metadataCommits(metadata: unknown): unknown {
@@ -264,5 +296,6 @@ function parseCommits(commits: unknown): CommitRow[] {
       message: c.message ?? "",
       author: c.author ?? "unknown",
       timestamp: c.timestamp instanceof Date ? c.timestamp.toISOString() : String(c.timestamp ?? ""),
+      band: "none" as const,
     }));
 }

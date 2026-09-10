@@ -19,9 +19,9 @@ vi.mock("@/lib/ai/revisions", async (importOriginal) => {
   return { ...actual, requestRevisionSuggestion };
 });
 
-const KEY = "NVIDIA_API_KEY";
-const MODEL = "NVIDIA_MODEL";
-const BASE = "NVIDIA_BASE_URL";
+const KEY = "NVIDIA_REVISION_API_KEY";
+const MODEL = "NVIDIA_REVISION_MODEL";
+const BASE = "NVIDIA_REVISION_BASE_URL";
 
 describe("suggestRevisionAction (NVIDIA, gated)", () => {
   beforeEach(() => {
@@ -77,7 +77,7 @@ describe("suggestRevisionAction (NVIDIA, gated)", () => {
     await suggestRevisionAction({ projectId: "p1" });
     const call = requestRevisionSuggestion.mock.calls[0][0] as Record<string, string>;
     expect(call.baseUrl).toBe("https://integrate.api.nvidia.com/v1");
-    expect(call.model).toBe("meta/llama-3.3-70b-instruct");
+    expect(call.model).toBe("moonshotai/kimi-k3");
   });
 
   it("maps provider failure to the friendly unavailable state without leaking details", async () => {

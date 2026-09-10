@@ -99,3 +99,98 @@ export function deviationScore(blueprint: string, commitMessages: string[]): num
   );
   return Math.min(1, Math.max(0, total / messages.length));
 }
+
+// ---------------------------------------------------------------------------
+// Embeddings-based deviation (Phase 3, M5, docs/16 §4).
+//
+// This module stays client-safe (pure math and config resolution only): it is
+// imported by the client-side drift dashboard for the lexical alignment dots.
+// The OpenAI call, the pgvector cache, and the orchestration with the lexical
+// fallback live in `lib/engine/deviation-v2.ts` (server-only), see
+// `computeDeviation`.
+// ---------------------------------------------------------------------------
+
+export const NVIDIA_EMBEDDING_BASE_URL_DEFAULT = "https://integrate.api.nvidia.com/v1";
+export const NVIDIA_EMBEDDING_MODEL_DEFAULT = "nvidia/nemotron-3-embed-1b";
+export const EMBEDDING_DIM_DEFAULT = 2048;
+
+export interface EmbeddingsEnvConfig {
+  enabled: boolean;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  /** Input mode for the NVIDIA embeddings API: "passage" for both texts. */
+  inputType: "passage" | "query";
+  dim: number;
+}
+
+/**
+ * Resolves the embeddings configuration from environment variables (injectable
+ * for tests). The provider, endpoint, and model are isolated behind dedicated
+ * variables so they can be swapped independently of the revision model:
+ *
+ *   NVIDIA_EMBEDDING_PROVIDER   - provider label (default "nvidia")
+ *   NVIDIA_EMBEDDING_API_KEY    - required (same key as revisions initially)
+ *   NVIDIA_EMBEDDING_BASE_URL   - endpoint base URL (default NVIDIA API)
+ *   NVIDIA_EMBEDDING_MODEL      - model id (default nvidia/nemotron-3-embed-1b)
+ *
+ * Enabled only when the MVP feature flag AND an API key are present, so the
+ * engine silently falls back to lexical scoring in every other case. Never
+ * exposed to the client bundle (no NEXT_PUBLIC_*).
+ */
+export function resolveEmbeddingsConfig(
+  env: Record<string, string | undefined> = process.env,
+): EmbeddingsEnvConfig {
+  const apiKey = (env.NVIDIA_EMBEDDING_API_KEY ?? "").trim();
+  return {
+    enabled: env.DEVIATION_EMBEDDINGS_ENABLED === "true" && apiKey.length > 0,
+    apiKey,
+    baseUrl: (env.NVIDIA_EMBEDDING_BASE_URL ?? NVIDIA_EMBEDDING_BASE_URL_DEFAULT).replace(/\/+$/, ""),
+    model: env.NVIDIA_EMBEDDING_MODEL ?? NVIDIA_EMBEDDING_MODEL_DEFAULT,
+    inputType: "passage",
+    dim: EMBEDDING_DIM_DEFAULT,
+  };
+}
+
+export type DeviationMethod = "lexical" | "embeddings";
+
+export interface DeviationResult {
+  score: number | null;
+  method: DeviationMethod;
+}
+
+/** Cosine similarity of two equal-length vectors, [0,1]-clamped for text. */
+export function cosineSimilarity(a: number[], b: number[]): number | null {
+  if (a.length !== b.length || a.length === 0) return null;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return null;
+  const value = dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  return Math.min(1, Math.max(0, value));
+}
+
+/**
+ * Deviation (0..1) from a blueprint vector and commit-message vectors.
+ * Equal to 1 minus the mean clamped cosine similarity; bounded [0,1] exactly
+ * like the lexical `deviationScore` so the same band thresholds apply in both
+ * modes (docs/16 §4: "Band thresholds are unchanged in both modes").
+ */
+export function deviationFromVectors(
+  blueprintVector: number[],
+  messageVectors: number[][],
+): number | null {
+  if (blueprintVector.length === 0 || messageVectors.length === 0) return null;
+  let total = 0;
+  for (const messageVector of messageVectors) {
+    const similarity = cosineSimilarity(blueprintVector, messageVector);
+    if (similarity === null) return null;
+    total += similarity;
+  }
+  return Math.min(1, Math.max(0, 1 - total / messageVectors.length));
+}

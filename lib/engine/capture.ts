@@ -26,7 +26,7 @@ import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
 import { friendlyProviderMessage } from "@/lib/connectors/errors";
 import { upsertCommits, upsertDeployments, upsertErrorGroups } from "@/lib/db/upserts";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
-import { deviationScore } from "@/lib/ai/deviation";
+import { computeDeviation } from "@/lib/engine/deviation-v2";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 import { shaMatches } from "@/lib/utils/sha-match";
 import { scanFoundationSafely } from "@/lib/engine/foundation";
@@ -201,13 +201,13 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
       ? [commitRows.find((c) => shaMatches(c.sha, liveDeployment.commitSha))!.message]
       : commitRows.map((c) => c.message);
   if (blueprint && comparisonMessages.length > 0 && comparisonMessages[0]) {
-    const score = await deviationScore(blueprint.content, comparisonMessages);
+    const { score, method } = await computeDeviation(blueprint.content, comparisonMessages);
     if (score !== null) {
       deviation = score;
-      band = deviationBand(score);
+      band = deviationBand(score, method);
       const [deviationRow] = await db
         .insert(deviations)
-        .values({ snapshotId: snapshot.id, score, thresholdExceeded: band === "major" })
+        .values({ snapshotId: snapshot.id, score, thresholdExceeded: band === "major", method })
         .returning();
       deviationId = deviationRow.id;
     }

@@ -378,5 +378,5 @@ export async function getLatestBandAction(projectId: string): Promise<DeviationB
   const row = (
     await db.select().from(deviations).where(eq(deviations.snapshotId, live.id)).orderBy(desc(deviations.id)).limit(1)
   )[0];
-  return row ? deviationBand(row.score) : null;
+  return row ? deviationBand(row.score, row.method === "embeddings" ? "embeddings" : "lexical") : null;
 }

@@ -87,6 +87,6 @@ export async function maybeAutoInspect(projectId: string): Promise<void> {
     await db.select().from(deviations).where(eq(deviations.snapshotId, live.id)).orderBy(desc(deviations.id)).limit(1)
   )[0];
   if (!dev || dev.triggeredInspectionId) return;
-  if (deviationBand(dev.score) !== "major") return;
+  if (deviationBand(dev.score, dev.method === "embeddings" ? "embeddings" : "lexical") !== "major") return;
   await createInspectionRecord(projectId, dev.id, "deploy");
 }

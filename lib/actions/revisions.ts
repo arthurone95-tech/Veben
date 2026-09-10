@@ -34,7 +34,7 @@ export async function suggestRevisionAction(input: {
   const drift = await getDriftAction(input.projectId);
   const commitMessages = drift.commits.map((c) => c.message);
 
-  const apiKey = process.env.NVIDIA_API_KEY?.trim();
+  const apiKey = process.env.NVIDIA_REVISION_API_KEY?.trim();
   if (!apiKey) return { ok: false, code: "not_configured", error: UNAVAILABLE };
 
   const { baseUrl, model } = resolveNvidiaConfig();

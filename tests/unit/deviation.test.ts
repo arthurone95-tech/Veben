@@ -51,11 +51,24 @@ describe("deviationScore", () => {
 });
 
 describe("deviationBand", () => {
-  it("classifies thresholds per approved design", () => {
+  it("classifies lexical thresholds per approved Phase 1 design", () => {
     expect(deviationBand(0.1)).toBe("on-track");
     expect(deviationBand(0.2)).toBe("minor");
     expect(deviationBand(0.49)).toBe("minor");
     expect(deviationBand(0.5)).toBe("major");
     expect(deviationBand(0.99)).toBe("major");
+  });
+
+  it("classifies embedding thresholds per approved M5 bands (58/75)", () => {
+    const emb = (v: number) => deviationBand(v, "embeddings");
+    expect(emb(0)).toBe("on-track");
+    expect(emb(0.57)).toBe("on-track");
+    expect(emb(0.579)).toBe("on-track");
+    expect(emb(0.58)).toBe("minor");
+    expect(emb(0.6)).toBe("minor");
+    expect(emb(0.749)).toBe("minor");
+    expect(emb(0.75)).toBe("major");
+    expect(emb(0.8)).toBe("major");
+    expect(emb(1)).toBe("major");
   });
 });
