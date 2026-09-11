@@ -131,14 +131,14 @@
   --on-track-soft: color-mix(in srgb, #10b981 12%, transparent);
 }
 
-/* Landing page (marketing) scope: always the brand navy + gold canvas,
-   independent of the app's light/dark theme. */
+/* Landing page (marketing) scope: matches the app's dark background for a
+   seamless handoff; gold + a soft navy glow carry the brand identity. */
 .veben-landing {
-  --background: #0a254a;
+  --background: #0b1220;
   --foreground: #ffffff;
-  --card: #0d2f5e;
+  --card: #101a2e;
   --card-foreground: #ffffff;
-  --popover: #0d2f5e;
+  --popover: #101a2e;
   --popover-foreground: #ffffff;
   --primary: #e6a32f;
   --primary-foreground: #0a254a;
@@ -226,8 +226,77 @@
   }
 }
 
+/* Hero "Drift Radar" motif: a single, deliberate ambient animation tied to
+   the product's actual scanning/drift concept, not decoration for its own
+   sake. Scoped to the landing page only. */
+@keyframes veben-radar-ping {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes veben-radar-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes veben-grid-drift {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 64px 64px;
+  }
+}
+
+.veben-landing .veben-radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(230, 163, 47, 0.16);
+  animation: veben-radar-ping 4.2s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+}
+
+.veben-landing .veben-radar-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(230, 163, 47, 0.2) 16deg,
+    transparent 50deg
+  );
+  animation: veben-radar-rotate 8s linear infinite;
+  mask-image: radial-gradient(circle, black 58%, transparent 100%);
+  -webkit-mask-image: radial-gradient(circle, black 58%, transparent 100%);
+}
+
+.veben-landing .veben-grid {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 64px 64px;
+  animation: veben-grid-drift 22s linear infinite;
+  mask-image: radial-gradient(ellipse 62% 48% at 50% 0%, black 35%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 62% 48% at 50% 0%, black 35%, transparent 78%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   [class*="animate-[veben-rise"] {
+    animation: none !important;
+  }
+  .veben-landing .veben-radar-ring,
+  .veben-landing .veben-radar-sweep,
+  .veben-landing .veben-grid {
     animation: none !important;
   }
 }
