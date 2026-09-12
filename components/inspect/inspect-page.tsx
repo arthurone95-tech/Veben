@@ -29,13 +29,16 @@ export function InspectPage({
   projectId,
   projectName,
   data,
+  workspaceId,
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
   projectName: string | null;
   data: InspectionPageView | null;
+  workspaceId: string | null;
 }) {
   const router = useRouter();
+  const driftUrl = `/drift?${workspaceId ? `ws=${encodeURIComponent(workspaceId)}&` : ""}project=${projectId ?? ""}`;
   const [evidence, setEvidence] = React.useState("");
   const [evidenceOpen, setEvidenceOpen] = React.useState(false);
   const [resolveOpen, setResolveOpen] = React.useState(false);
@@ -105,7 +108,7 @@ export function InspectPage({
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/drift?project=${projectId ?? ""}`} />}>
+            <Button variant="outline" size="sm" nativeButton={false} render={<Link href={driftUrl} />}>
               <ArrowLeftIcon />
               Back to Drift
             </Button>
@@ -118,7 +121,7 @@ export function InspectPage({
           title="Inspection not found"
           description="The inspection you opened could not be found for this project."
           action={
-            <Button variant="outline" nativeButton={false} render={<Link href={`/drift?project=${projectId ?? ""}`} />}>
+            <Button variant="outline" nativeButton={false} render={<Link href={driftUrl} />}>
               <ArrowLeftIcon />
               Back to Drift
             </Button>
@@ -132,7 +135,7 @@ export function InspectPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/drift?project=${projectId}`} />}>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href={driftUrl} />}>
             <ArrowLeftIcon />
             Back to Drift
           </Button>

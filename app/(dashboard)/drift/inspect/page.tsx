@@ -26,6 +26,7 @@ export default async function InspectRoute({
       projectId={projectId}
       projectName={projectName}
       data={data}
+      workspaceId={workspaceId}
     />
   );
 }

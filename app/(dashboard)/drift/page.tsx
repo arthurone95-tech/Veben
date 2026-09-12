@@ -27,6 +27,7 @@ export default async function DriftRoute({
       projectId={projectId}
       drift={drift}
       hasWorkspace={workspaceId !== null}
+      workspaceId={workspaceId}
     />
   );
 }

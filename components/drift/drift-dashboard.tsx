@@ -39,11 +39,13 @@ export function DriftDashboard({
   projectId,
   drift,
   hasWorkspace,
+  workspaceId,
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
   drift: DriftView | null;
   hasWorkspace: boolean;
+  workspaceId: string | null;
 }) {
   const router = useRouter();
   usePersistedProject({ projects, projectId, basePath: "/drift" });
@@ -179,10 +181,16 @@ export function DriftDashboard({
                 </p>
               </>
             )}
-            <Button onClick={handleSync} disabled={syncing || drift.blueprintVersion === null} className="w-full">
-              {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-              {syncing ? "Syncing…" : "Sync now"}
-            </Button>
+            {drift.githubConnected ? (
+              <Button
+                onClick={handleSync}
+                disabled={syncing || drift.blueprintVersion === null}
+                className="w-full"
+              >
+                {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                {syncing ? "Syncing…" : "Sync now"}
+              </Button>
+            ) : null}
             {drift.latestDeviationId ? (
               <TraceLauncher
                 projectId={projectId}
@@ -264,7 +272,7 @@ export function DriftDashboard({
           {drift.commits.length === 0 ? (
             <p className="text-sm text-muted-foreground">No commits synced yet.</p>
           ) : (
-            <CommitList rows={drift.commits} projectId={projectId} />
+            <CommitList rows={drift.commits} projectId={projectId} workspaceId={workspaceId} />
           )}
         </CardContent>
       </Card>
@@ -275,9 +283,11 @@ export function DriftDashboard({
 function CommitList({
   rows,
   projectId,
+  workspaceId,
 }: {
   rows: CommitRow[];
   projectId: string;
+  workspaceId: string | null;
 }) {
   const router = useRouter();
   const [opening, setOpening] = React.useState<string | null>(null);
@@ -289,7 +299,7 @@ function CommitList({
       const result = await createInspectionAction(projectId, null, sha);
       if (result.ok) {
         router.push(
-          `/drift/inspect?project=${encodeURIComponent(projectId)}&inspection=${encodeURIComponent(result.inspection.id)}`,
+          `/drift/inspect?${workspaceId ? `ws=${encodeURIComponent(workspaceId)}&` : ""}project=${encodeURIComponent(projectId)}&inspection=${encodeURIComponent(result.inspection.id)}`,
         );
       }
     } finally {

@@ -58,7 +58,9 @@ describe("InspectPage", () => {
   });
 
   it("passes the inspection id and trim reason when resolving, then shows the resolution box", async () => {
-    render(<InspectPage projects={[]} projectId="p1" projectName="Test" data={makeView()} />);
+    render(
+      <InspectPage projects={[]} projectId="p1" projectName="Test" data={makeView()} workspaceId="ws-1" />,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: /resolve inspection/i }));
     fireEvent.change(screen.getByPlaceholderText(/what resolved this deviation/i), {
@@ -72,7 +74,9 @@ describe("InspectPage", () => {
   });
 
   it("renders the commit hero and causal trace nodes", () => {
-    render(<InspectPage projects={[]} projectId="p1" projectName="Test" data={makeView()} />);
+    render(
+      <InspectPage projects={[]} projectId="p1" projectName="Test" data={makeView()} workspaceId="ws-1" />,
+    );
 
     expect(screen.getByText(/Fix nav layout to match blueprint/i)).toBeInTheDocument();
     expect(screen.getByText("Intent")).toBeInTheDocument();
@@ -81,7 +85,7 @@ describe("InspectPage", () => {
   });
 
   it("shows the empty state when no inspection data exists", () => {
-    render(<InspectPage projects={[]} projectId="p1" projectName="Test" data={null} />);
+    render(<InspectPage projects={[]} projectId="p1" projectName="Test" data={null} workspaceId="ws-1" />);
     expect(screen.getByText(/Inspection not found/i)).toBeInTheDocument();
   });
 });

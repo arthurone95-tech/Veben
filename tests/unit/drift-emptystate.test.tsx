@@ -32,6 +32,7 @@ function renderDrift(overrides: Partial<BaseProps>) {
     projects: [{ id: "p1", name: "Example App" }],
     projectId: "p1",
     hasWorkspace: true,
+    workspaceId: null,
     drift: { ...emptyDrift, githubConnected: true },
     ...overrides,
   };

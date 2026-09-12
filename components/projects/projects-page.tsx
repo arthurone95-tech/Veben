@@ -32,7 +32,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
@@ -94,7 +94,7 @@ export function ProjectsPage({
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <CardTitle className="shrink-0 text-2xl font-semibold tracking-tight">Projects</CardTitle>
+            <h1 className="shrink-0 font-heading leading-snug text-2xl font-semibold tracking-tight">Projects</h1>
             <WorkspaceSwitcherInline
               workspaces={workspaces}
               value={workspaceId}
@@ -134,10 +134,10 @@ export function ProjectsPage({
                 aria-label="Filter projects"
               />
               <div className="w-full overflow-x-auto">
-                <Table>
+                <Table className="table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="min-w-32">Name</TableHead>
+                    <TableHead className="w-[20%] min-w-32">Name</TableHead>
                     <TableHead className="hidden w-[26%] min-w-0 lg:table-cell">
                       Repository
                     </TableHead>
