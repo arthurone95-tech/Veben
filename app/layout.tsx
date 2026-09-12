@@ -20,8 +20,8 @@ export const metadata: Metadata = {
   description: APP_DESCRIPTION,
   icons: {
     icon: [
-      { url: "/icon-light.png", media: "(prefers-color-scheme: light)" },
-      { url: "/icon-dark.png", media: "(prefers-color-scheme: dark)" },
+      { url: "/Veben-icon-light.png", media: "(prefers-color-scheme: light)" },
+      { url: "/Veben-icon-dark.png", media: "(prefers-color-scheme: dark)" },
     ],
   },
 };

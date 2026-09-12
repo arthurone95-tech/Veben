@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
 import {
   ActivityIcon,
+  BookOpenIcon,
   BoxesIcon,
   CableIcon,
   FolderIcon,
@@ -14,7 +15,9 @@ import {
   SearchIcon,
   ScrollTextIcon,
   SettingsIcon,
+  SparklesIcon,
   SunIcon,
+  UserIcon,
   XIcon,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -65,6 +68,11 @@ const NAV = [
   { label: "History", href: "/history", icon: HistoryIcon },
 ];
 
+/** True when the current path matches a nav item, including nested sub-pages. */
+function isActivePath(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
 function AppNav() {
   const pathname = usePathname();
   return (
@@ -76,7 +84,7 @@ function AppNav() {
             <SidebarMenuItem key={item.href}>
               <SidebarMenuButton
                 render={<a href={item.href} />}
-                isActive={pathname === item.href}
+                isActive={isActivePath(pathname, item.href)}
               >
                 <item.icon />
                 <span>{item.label}</span>
@@ -86,6 +94,51 @@ function AppNav() {
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>
+  );
+}
+
+/** General actions separated from Workspace navigation (Phase 4). */
+function AppGeneralNav() {
+  const pathname = usePathname();
+  const checkoutActive = pathname === "/pricing" || pathname === "/billing";
+  return (
+    <>
+      <SidebarSeparator />
+      <SidebarGroup>
+        <SidebarGroupLabel>General</SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<a href="/pricing" />}
+                isActive={checkoutActive}
+              >
+                <SparklesIcon />
+                <span>Upgrade to Pro</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<a href="/settings" />}
+                isActive={pathname === "/settings"}
+              >
+                <SettingsIcon />
+                <span>Settings</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                render={<a href="/docs" />}
+                isActive={isActivePath(pathname, "/docs")}
+              >
+                <BookOpenIcon />
+                <span>Help / Docs</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+    </>
   );
 }
 
@@ -132,9 +185,9 @@ function UserMenu({ email }: { email: string }) {
         <span className="truncate text-sm text-muted-foreground">{email || "Signed in"}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-56">
-        <DropdownMenuItem className="cursor-not-allowed text-muted-foreground" disabled>
-          <SettingsIcon />
-          Settings
+        <DropdownMenuItem className="cursor-pointer" onClick={() => router.push("/settings")}>
+          <UserIcon />
+          Account
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -161,6 +214,38 @@ function MobileSidebarClose() {
       <XIcon />
     </Button>
   );
+}
+
+/**
+ * Closes the offcanvas sidebar when clicking outside the sidebar panel on
+ * desktop. On mobile the Sheet (base-ui Dialog) is dismissed by its own dimmed
+ * backdrop, so no extra handling is needed there - and none is wanted, because
+ * the Sheet renders in a portal outside the layout wrappers, which would make
+ * panel-internal clicks look like outside clicks.
+ */
+function SidebarOutsideClickDismiss() {
+  const { isMobile, open, setOpen } = useSidebar();
+  const openRef = React.useRef(open);
+  openRef.current = open;
+
+  React.useEffect(() => {
+    if (isMobile) return;
+
+    const handleClick = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      const panel = document.querySelector('[data-slot="sidebar-container"]') as HTMLElement | null;
+      const trigger = document.querySelector('[data-sidebar="trigger"]') as HTMLElement | null;
+      const rail = document.querySelector('[data-sidebar="rail"]') as HTMLElement | null;
+      if (!panel || !openRef.current) return;
+      const insidePanel = panel.contains(target) || trigger?.contains(target) || rail?.contains(target);
+      if (!insidePanel) setOpen(false);
+    };
+
+    document.addEventListener("click", handleClick);
+    return () => document.removeEventListener("click", handleClick);
+  }, [isMobile, setOpen]);
+
+  return null;
 }
 
 export function AppShell({
@@ -201,24 +286,9 @@ export function AppShell({
     window.localStorage.setItem("veben-theme", dark ? "dark" : "light");
   }
 
-  React.useEffect(() => {
-    const sidebar = document.querySelector('[data-slot="sidebar-wrapper"]') as HTMLElement | null;
-    const sidebarTrigger = document.querySelector('[data-sidebar="trigger"]') as HTMLElement | null;
-    const { toggleSidebar } = useSidebar();
-    if (sidebar && sidebarTrigger) {
-      const handleClick = (event: MouseEvent) => {
-        const target = event.target as Node | null;
-        if (target && !sidebar.contains(target) && !sidebarTrigger.contains(target)) {
-          toggleSidebar();
-        }
-      };
-      document.addEventListener("click", handleClick);
-      return () => document.removeEventListener("click", handleClick);
-    }
-  }, []);
-
   return (
     <SidebarProvider>
+      <SidebarOutsideClickDismiss />
       <Sidebar collapsible="offcanvas">
         <SidebarHeader>
           <div className="flex items-center justify-between px-2 pb-1 pt-1">
@@ -258,8 +328,10 @@ export function AppShell({
         </SidebarHeader>
         <SidebarContent>
           <AppNav />
+          <AppGeneralNav />
         </SidebarContent>
         <SidebarFooter>
+          <SidebarSeparator />
           <UserMenu email={userEmail} />
         </SidebarFooter>
       </Sidebar>

@@ -1,17 +1,16 @@
 import { redirect } from "next/navigation";
-import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
-import { ArrowLeftIcon, GitCompareIcon } from "lucide-react";
+import { GitCompareIcon } from "lucide-react";
 import { cn } from "cn";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { listProjectsAction } from "@/lib/actions/projects";
 import { getRevisionAction } from "@/lib/actions/blueprint";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/shared/empty-state";
+import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 
 // The app's current thin vertical scrollbar treatment (same as the Revision
@@ -55,10 +54,12 @@ export default async function RevisionDiffRoute({
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3">
-        <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/blueprint?project=${projectId ?? ""}`} />}>
-          <ArrowLeftIcon />
-          Back to Blueprint
-        </Button>
+        <PageBreadcrumb
+          items={[
+            { label: "Blueprint", href: `/blueprint?project=${projectId ?? ""}` },
+            { label: "Revision Diff" },
+          ]}
+        />
         <h1 className="font-sans text-2xl font-semibold tracking-tight">Revision Diff</h1>
         {projectName ? <Badge variant="outline">{projectName}</Badge> : null}
       </div>
@@ -81,12 +82,6 @@ export default async function RevisionDiffRoute({
           icon={<GitCompareIcon className="size-6" />}
           title="Revision not found"
           description="The revision you opened could not be found for this project."
-          action={
-            <Button variant="outline" nativeButton={false} render={<Link href={`/blueprint?project=${projectId}`} />}>
-              <ArrowLeftIcon />
-              Back to Blueprint
-            </Button>
-          }
         />
       ) : (
         <>

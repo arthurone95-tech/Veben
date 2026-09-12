@@ -1,10 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeftIcon,
   CheckCircle2Icon,
   GitCommitIcon,
   Loader2Icon,
@@ -21,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/shared/empty-state";
+import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { TraceTimeline } from "@/components/inspect/trace-timeline";
 
@@ -108,10 +107,9 @@ export function InspectPage({
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm" nativeButton={false} render={<Link href={driftUrl} />}>
-              <ArrowLeftIcon />
-              Back to Drift
-            </Button>
+            <PageBreadcrumb
+              items={[{ label: "Drift", href: driftUrl }, { label: "Inspect" }]}
+            />
             <h1 className="font-sans text-2xl font-semibold tracking-tight">Inspect</h1>
           </div>
           <ProjectPicker projects={projects} value={projectId} basePath="/drift" />
@@ -120,12 +118,6 @@ export function InspectPage({
           icon={<SearchCheckIcon className="size-6" />}
           title="Inspection not found"
           description="The inspection you opened could not be found for this project."
-          action={
-            <Button variant="outline" nativeButton={false} render={<Link href={driftUrl} />}>
-              <ArrowLeftIcon />
-              Back to Drift
-            </Button>
-          }
         />
       </div>
     );
@@ -135,10 +127,9 @@ export function InspectPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" nativeButton={false} render={<Link href={driftUrl} />}>
-            <ArrowLeftIcon />
-            Back to Drift
-          </Button>
+          <PageBreadcrumb
+            items={[{ label: "Drift", href: driftUrl }, { label: "Inspect" }]}
+          />
           <h1 className="font-sans text-2xl font-semibold tracking-tight">Inspect</h1>
           {projectName ? <Badge variant="outline">{projectName}</Badge> : null}
         </div>
