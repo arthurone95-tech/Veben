@@ -131,9 +131,11 @@
   --on-track-soft: color-mix(in srgb, #10b981 12%, transparent);
 }
 
-/* Landing page (marketing) scope: matches the app's dark background for a
-   seamless handoff; gold + a soft navy glow carry the brand identity. */
-.veben-landing {
+/* Brand (marketing) scope, shared by the landing page and the marketing
+   pages (about, pricing, blog, terms, privacy, cookies, security, contact):
+   deep navy background with a gold primary carries the Veben identity and
+   matches the app's dark theme for a seamless handoff. */
+.veben-brand {
   --background: #0b1220;
   --foreground: #ffffff;
   --card: #101a2e;
@@ -258,7 +260,7 @@
   }
 }
 
-.veben-landing .veben-radar-ring {
+.veben-brand .veben-radar-ring {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
@@ -266,7 +268,7 @@
   animation: veben-radar-ping 4.2s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
 }
 
-.veben-landing .veben-radar-sweep {
+.veben-brand .veben-radar-sweep {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
@@ -281,7 +283,7 @@
   -webkit-mask-image: radial-gradient(circle, black 58%, transparent 100%);
 }
 
-.veben-landing .veben-grid {
+.veben-brand .veben-grid {
   background-image: linear-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
   background-size: 64px 64px;
@@ -294,9 +296,9 @@
   [class*="animate-[veben-rise"] {
     animation: none !important;
   }
-  .veben-landing .veben-radar-ring,
-  .veben-landing .veben-radar-sweep,
-  .veben-landing .veben-grid {
+  .veben-brand .veben-radar-ring,
+  .veben-brand .veben-radar-sweep,
+  .veben-brand .veben-grid {
     animation: none !important;
   }
 }

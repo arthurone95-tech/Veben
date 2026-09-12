@@ -175,7 +175,7 @@ const AUDIENCE = [
 
 export function LandingPage() {
   return (
-    <div className="veben-landing flex min-h-svh flex-col bg-background text-foreground">
+    <div className="veben-brand flex min-h-svh flex-col bg-background text-foreground">
       <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-5 md:h-20 md:px-8">
           <BrandLogo iconClassName="size-5 md:size-6" className="md:gap-3" />
@@ -678,15 +678,6 @@ export function LandingPage() {
                 className="text-muted-foreground transition-colors hover:text-foreground"
               >
                 <InstagramMark className="size-4" />
-              </a>
-              <a
-                href="https://wa.me/00000000000"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Veben on WhatsApp"
-                className="text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <WhatsAppMark className="size-4" />
               </a>
             </div>
           </div>
