@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { projects, workspaces } from "@/lib/db/schema";
+import { projects, userSubscriptions, workspaces } from "@/lib/db/schema";
 
 /**
  * Ownership-scoped access helpers. The application connects to Postgres with
@@ -26,5 +26,19 @@ export async function getProjectWithAccess(userId: string, projectId: string) {
     .from(projects)
     .innerJoin(workspaces, and(eq(workspaces.id, projects.workspaceId), eq(workspaces.ownerId, userId)))
     .where(eq(projects.id, projectId));
+  return rows[0] ?? null;
+}
+
+/**
+ * Latest subscription row owned by the user (or null). Subscriptions are owned
+ * by the authenticated user and apply to that user's workspaces (Phase 4 M3).
+ */
+export async function getSubscriptionForUser(userId: string) {
+  const rows = await db
+    .select()
+    .from(userSubscriptions)
+    .where(eq(userSubscriptions.userId, userId))
+    .orderBy(desc(userSubscriptions.updatedAt))
+    .limit(1);
   return rows[0] ?? null;
 }

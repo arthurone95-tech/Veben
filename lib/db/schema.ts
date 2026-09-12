@@ -1,6 +1,7 @@
 import {
   boolean,
   doublePrecision,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -224,3 +225,31 @@ export const connectorCredentials = pgTable("connector_credentials", {
   refreshToken: text("refresh_token"),
   config: jsonb("config"),
 });
+
+/**
+ * Per-user Stripe subscription record (Phase 4 M3). Free is an
+ * application-level plan with no Stripe record; only the paid Pro
+ * subscription produces a row here. Authorization is enforced in
+ * lib/db/access via ownership helpers, matching the rest of the app.
+ */
+export const userSubscriptions = pgTable(
+  "user_subscriptions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").notNull(),
+    stripeCustomerId: text("stripe_customer_id"),
+    stripeSubscriptionId: text("stripe_subscription_id").notNull(),
+    stripePriceId: text("stripe_price_id"),
+    status: text("status").notNull().default("incomplete"),
+    currentPeriodStart: timestamp("current_period_start"),
+    currentPeriodEnd: timestamp("current_period_end"),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("user_subscriptions_subscription_idx").on(t.stripeSubscriptionId),
+    index("user_subscriptions_user_idx").on(t.userId),
+    index("user_subscriptions_customer_idx").on(t.stripeCustomerId),
+  ],
+);
