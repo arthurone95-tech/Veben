@@ -1,0 +1,70 @@
+{
+  "userEmail": "e2e@veben.dev",
+  "userPassword": "Veben-e2e-2026!",
+  "workspaces": [
+    { "key": "plain", "id": "10000000-0000-0000-0000-000000000000", "name": "E2E Plain" },
+    { "key": "connected", "id": "10000000-0000-0000-0000-000000000001", "name": "E2E Connected" },
+    { "key": "partial", "id": "10000000-0000-0000-0000-000000000002", "name": "E2E Partial" }
+  ],
+  "projects": [
+    { "key": "plain", "id": "20000000-0000-0000-0000-000000000000", "name": "Plain Project", "workspace": "plain", "repoUrl": null, "blueprint": "locked" },
+    { "key": "blueprint", "id": "20000000-0000-0000-0000-000000000001", "name": "Blueprint Project", "workspace": "plain", "repoUrl": null, "blueprint": "none" },
+    { "key": "pending", "id": "20000000-0000-0000-0000-000000000010", "name": "Pending Project", "workspace": "connected", "repoUrl": "https://github.com/e2e-org/pending-repo", "blueprint": "locked" },
+    { "key": "revision", "id": "20000000-0000-0000-0000-000000000011", "name": "Revision Project", "workspace": "connected", "repoUrl": "https://github.com/e2e-org/revision-repo", "blueprint": "locked" },
+    { "key": "foundation", "id": "20000000-0000-0000-0000-000000000012", "name": "Foundation Project", "workspace": "connected", "repoUrl": "https://github.com/e2e-org/foundation-repo", "blueprint": "locked" },
+    { "key": "asbuilt", "id": "20000000-0000-0000-0000-000000000013", "name": "As-Built Project", "workspace": "connected", "repoUrl": "https://github.com/e2e-org/asbuilt-repo", "blueprint": "locked" },
+    { "key": "partial", "id": "20000000-0000-0000-0000-000000000020", "name": "Partial Project", "workspace": "partial", "repoUrl": "https://github.com/e2e-org/partial-repo", "blueprint": "locked" }
+  ],
+  "blueprintContent": "Veben is a semantic connective layer that preserves, connects, and analyzes the intent behind a software system and its actual implementation.",
+  "commits": {
+    "sync": [
+      { "sha": "1000000000000000000000000000000000000001", "author": "e2e-agent", "date": "2026-08-04T09:00:00Z", "message": "feat: add intent-aware drift landing page", "files": ["app/(dashboard)/drift/page.tsx"] },
+      { "sha": "1000000000000000000000000000000000000002", "author": "e2e-agent", "date": "2026-08-03T16:20:00Z", "message": "fix: handle empty tagline state gracefully", "files": ["components/landing/tagline.tsx"] },
+      { "sha": "1000000000000000000000000000000000000003", "author": "e2e-agent", "date": "2026-08-02T11:05:00Z", "message": "feat: append revision history panel", "files": ["components/blueprint/revision-log.tsx"] }
+    ],
+    "revision": [
+      { "sha": "1000000000000000000000000000000000000011", "author": "e2e-agent", "date": "2026-08-06T10:00:00Z", "message": "fix: replace hardcoded cookie with oauth session", "files": ["pnpm-lock.yaml"] },
+      { "sha": "1000000000000000000000000000000000000012", "author": "e2e-agent", "date": "2026-08-05T15:30:00Z", "message": "fix: use oauth login flow", "files": ["components/auth/auth-form.tsx"] },
+      { "sha": "1000000000000000000000000000000000000013", "author": "e2e-agent", "date": "2026-08-04T13:45:00Z", "message": "refactor: extract sidebar into app shell", "files": ["components/dashboard/app-shell.tsx"] },
+      { "sha": "1000000000000000000000000000000000000014", "author": "e2e-agent", "date": "2026-08-03T18:10:00Z", "message": "test: add suite coverage", "files": ["tests/unit/suite.test.ts"] }
+    ],
+    "foundation": [
+      { "sha": "1000000000000000000000000000000000000021", "author": "e2e-agent", "date": "2026-08-08T09:30:00Z", "message": "feat: add intent-aware drift landing page", "files": ["app/(dashboard)/drift/page.tsx"] },
+      { "sha": "1000000000000000000000000000000000000022", "author": "e2e-agent", "date": "2026-08-07T14:00:00Z", "message": "chore: add config for api keys in example file", "files": ["config/api-keys.example.json"] },
+      { "sha": "1000000000000000000000000000000000000023", "author": "e2e-agent", "date": "2026-08-06T12:20:00Z", "message": "fix: handle empty tagline state gracefully", "files": ["components/landing/tagline.tsx"] }
+    ],
+    "asbuilt": [
+      { "sha": "1000000000000000000000000000000000000031", "author": "e2e-agent", "date": "2026-08-10T08:45:00Z", "message": "feat: render as-built manifest", "files": ["app/(dashboard)/as-built/page.tsx"] },
+      { "sha": "1000000000000000000000000000000000000032", "author": "e2e-agent", "date": "2026-08-09T17:25:00Z", "message": "feat: add manual capture badge", "files": ["components/as-built/manual-badge.tsx"] }
+    ],
+    "partial": [
+      { "sha": "1000000000000000000000000000000000000041", "author": "e2e-agent", "date": "2026-08-10T08:45:00Z", "message": "feat: render as-built manifest", "files": ["app/(dashboard)/as-built/page.tsx"] },
+      { "sha": "1000000000000000000000000000000000000042", "author": "e2e-agent", "date": "2026-08-09T17:25:00Z", "message": "feat: add manual capture badge", "files": ["components/as-built/manual-badge.tsx"] }
+    ]
+  },
+  "revisionScore": 0.9962,
+  "revisionSuggestion": {
+    "content": "Veben is a semantic connective layer that preserves, connects, and analyzes the intent behind a software system and its actual implementation. Revised per the drift review: streamline the revision flow and drop the hardcoded cookie session.",
+    "reason": "The revision flow replaced the hardcoded cookie session with the oauth login flow, but the Blueprint still references the cookie session implicitly. Rework the intent to describe the oauth-based session."
+  },
+  "tokens": {
+    "github": "mock-github-veben",
+    "vercelMain": "mock-vercel-veben",
+    "vercelPartial": "mock-vercel-partial",
+    "sentryGood": "mock-sentry-veben",
+    "sentryBad": "mock-sentry-bad"
+  },
+  "vercelProjectIds": { "main": "e2e-vercel-main", "partial": "e2e-vercel-partial" },
+  "deployments": {
+    "e2e-vercel-main": { "deploymentId": "dpl_veben_main", "sha": "1000000000000000000000000000000000000031", "url": "veben-e2e-prod.vercel.app" },
+    "e2e-vercel-partial": { "deploymentId": "dpl_veben_partial", "sha": "1000000000000000000000000000000000000041", "url": "veben-e2e-partial.vercel.app" }
+  },
+  "sentryOrg": "e2e-org",
+  "sentryProject": "e2e-sentry-project",
+  "sentryBadOrg": "e2e-bad",
+  "sentryIssues": [
+    { "id": 501, "title": "TypeError: Cannot read properties of undefined (reading 'push')", "level": "error", "count": 12, "permalink": "https://sentry.io/organizations/e2e-org/issues/501/", "releaseSha": "1000000000000000000000000000000000000031" }
+  ],
+  "nvidia": { "apiKey": "mock-nvidia-key", "model": "e2e-mock-model", "path": "/chat/completions" },
+  "foundationRule": "never commit api keys"
+}

@@ -117,7 +117,7 @@ Only where meaningful: violation rows link into the existing trace for the match
 
 ## 8. Playwright / E2E — Critical User Journeys
 
-A dedicated Supabase **test project** with a deterministic seed (fixed workspace/project/user UUIDs) and a reset script re-run before each suite; provider APIs are mocked at the network layer (Playwright route interception) so E2E never touches production or real provider data.
+A dedicated Supabase **test project** with a deterministic seed (fixed workspace/project/user UUIDs) and a reset script re-run before each suite; provider APIs are mocked by a local HTTP mock server (`tests/e2e/support/mock-server.mjs`) reached through connector base-URL env overrides, so E2E never touches production or real provider data. Playwright route interception cannot stub server-side fetch, so the mocks live at the HTTP layer instead (correction made at implementation; see docs/14 entry 40).
 
 Required journeys:
 1. **Auth:** sign up/log in, sign out, protected-route redirect to `/login`.
@@ -175,4 +175,5 @@ Each milestone lands green independently; the Deviation algorithm changes (M5), 
 1. **Icon disposition** (from the pre-design investigation): the three deleted icons (`ficon-light.png`, `icon-lightv.png`, `vicon-dark.png`) are unreferenced; `ficon-light.png` is a downscaled duplicate of the in-use `icon-light.png`. Recommend leaving them deleted and committing the removal. Confirm.
 2. **pgvector availability** in the Supabase project is an implementation gate for M5 (decision 7 already covers the required behavior). — **RESOLVED**: the `vector` extension is available in the QA Supabase DB; it was enabled and migration `0004` applied (verified with an insert/select round-trip of a full-dimension vector). Embedding width is the provider model's native dimension: `nvidia/nemotron-3-embed-1b` requires 2048 (1536 is rejected with HTTP 400), so the `deviation_embeddings.vector` column is `vector(2048)`.
 3. NVIDIA/PostHog/Sentry API keys and the Sentry project are **user-supplied at their milestones** (secrets entered by the user, never pasted into the conversation).
+4. **Dedicated E2E Supabase test database** is required to run the M6 suite locally and in CI (`E2E_SUPABASE_URL`, `E2E_SUPABASE_ANON_KEY`, `E2E_SUPABASE_SERVICE_ROLE_KEY`, `E2E_DATABASE_URL`, `E2E_CREDENTIALS_ENCRYPTION_KEY`, placed in `.env.e2e` or CI secrets — see `.env.example`). The infrastructure is ready; actual runs are waiting on this user-supplied credential set. The suite must never point at the production or QA Supabase project.
 4. E2E test Supabase project access must be provided at M6 (credentials handled directly by the user).

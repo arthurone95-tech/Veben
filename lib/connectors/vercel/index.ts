@@ -7,7 +7,7 @@ import { NormalizedDeploymentSchema, NormalizedShapeSchema } from "../schemas";
  * Token-based (VERCEL_API_TOKEN), read-only. Deployments are normalized for
  * the As-Built engine. No provider OAuth in Phase 2 (design docs/15 §0.2).
  */
-const VERCEL_API = "https://api.vercel.com";
+const VERCEL_API = process.env.VERCEL_API_BASE ?? "https://api.vercel.com";
 
 interface RawDeployment {
   uid?: string;

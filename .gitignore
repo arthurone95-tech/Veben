@@ -13,6 +13,10 @@
 # testing
 /coverage
 
+# playwright e2e (docs/16 §13)
+/playwright-report/
+/test-results/
+
 # next.js
 /.next/
 /out/

@@ -18,8 +18,8 @@ import { ApiError } from "../errors";
  * the read-only principle), so we request the minimal scope `read:user`.
  * Private-repo access is intentionally never granted.
  */
-const GITHUB_API = "https://api.github.com";
-const GITHUB_LOGIN = "https://github.com/login/oauth";
+const GITHUB_API = process.env.GITHUB_API_BASE ?? "https://api.github.com";
+const GITHUB_LOGIN = process.env.GITHUB_LOGIN_BASE ?? "https://github.com/login/oauth";
 
 export const GITHUB_SCOPES = ["read:user"] as const;
 

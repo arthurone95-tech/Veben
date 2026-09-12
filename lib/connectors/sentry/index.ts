@@ -7,7 +7,7 @@ import { NormalizedErrorGroupSchema, NormalizedShapeSchema } from "../schemas";
  * Token-based (SENTRY_AUTH_TOKEN), read-only. Error groups are normalized for
  * the Inspect runtime-error node. No provider OAuth in Phase 2.
  */
-const SENTRY_API = "https://sentry.io/api/0";
+const SENTRY_API = process.env.SENTRY_API_BASE ?? "https://sentry.io/api/0";
 
 interface RawIssue {
   id?: number;
