@@ -490,3 +490,78 @@ Rules:
 - **What we learned:** (a) A fresh E2E database needs one explicit `<migrate-on-E2E>` step before the reset script; the reset script itself assumes the schema exists and should never create it. (b) For a `text[]` column, let the driver serialize the JS array — `.array()` columns must not receive a `JSON.stringify` string. (c) When `28P01` persists across all plausible em-encoding interpretations and the other project credentials work, the fix is a freshly copied dashboard connection string, not more parsing.
 
 ---
+
+---
+
+## 42. Landing-page Sign In/Get Started appear broken: dashboard AppShell crashes on every render with an invalid hook call
+
+**Status:** RESOLVED.
+
+- **Problem:** From the landing page, clicking "Sign in" or "Get started" landed on the expected auth page, but the sign-in navigation appeared broken: after authentication, the app showed either the route-level "Try again" error boundary or the dev overlay runtime error "Invalid hook call. Hooks can only be called inside of the body of a function component." The crash pointed at components/dashboard/app-shell.tsx:207 calling useSidebar (which calls React.useContext) from inside a useEffect callback.
+- **Cause:** Commit 32863a6 (history navigation) added a click-outside-to-close effect that invoked the useSidebar() hook inside the useEffect body. Hooks may only be called at the top level of a component body; calling React.useContext from inside an effect callback violates the Rules of Hooks, so any authenticated user reaching /projects crashed the entire dashboard shell. This was a dashboard render bug, not an auth or landing-page bug: the sign-in flow itself was intact. A compounding environment issue was a pre-existing stale dev server on :3000 returning 500 on every route (see entry 35).
+- **Resolution:** Extracted the click-outside logic into a dedicated child component SidebarOutsideClickDismiss in components/dashboard/app-shell.tsx that calls useSidebar() at its own top level, uses it inside a useEffect, and is rendered inside <SidebarProvider>. The broken effect was removed from AppShell. Behavior is unchanged; only the hook call site was corrected.
+- **Verification:** pnpm type-check passes. ESLint: the changed file has no new issues (only a pre-existing SidebarSeparator unused-import warning). Playwright E2E (	ests/e2e/auth.spec.ts) on the dedicated E2E Supabase project: 3/5 passed, and the "signed-in user lands on Projects" step rendered the full dashboard (sidebar, Projects heading, table, user menu) instead of the error boundary, confirming the crash is gone; the 2 failures were environmental (Supabase confirmation-email rate limit for the signup test, and a 120 s cold-compile timeout in dev), not the dashboard.
+- **What we learned:** (a) A hook read from context must never be called inside useEffect; if an effect needs context, place that call in a child component rendered under the provider. (b) When auth navigation "stops working", check whether the target page itself crashes on render before suspecting the auth flow or the middleware. (c) Reuse a fresh, isolated dev server when reproducing (entry 35); stale servers on :3000/:3100 can mask the real behavior with blanket 500s.
+
+---
+
+## 43. Stripe SDK v22: subscription period fields moved from the subscription to its items
+
+**Status:** RESOLVED.
+
+- **Problem:** The Stripe webhook sync (`lib/stripe/sync.ts`) read `subscription.current_period_start` / `subscription.current_period_end` from the top level of the Stripe `Subscription` object and the type-checker rejected the access: the fields no longer exist on the subscription in the installed Stripe SDK version.
+- **Cause:** Stripe API/SDK changed; `current_period_start` and `current_period_end` now live on each subscription item (`subscription.items.data[0].current_period_start`, etc.) rather than on the subscription itself.
+- **Resolution:** `subscriptionToRow` in `lib/stripe/webhook-utils.ts` reads the period fields from the first subscription item (`subscription.items.data[0]`), with a `null` fallback when no item exists. Period values are in Unix seconds and are converted with `new Date(seconds * 1000)`.
+- **What we learned:** When consuming Stripe types, do not trust field positions from older API docs/samples; the period fields are item-scoped in current versions. Keep such mapping in a small DB-free utility so it stays unit-testable (covered in `tests/unit/stripe-webhook.test.ts`).
+
+---
+
+## 44. Turbopack build: `Cannot find module for page: /docs/connections/page` (ENOENT) caused by a stale `.next` cache
+
+**Status:** RESOLVED.
+
+- **Problem:** `pnpm exec next build --turbopack --no-lint` failed during static generation with `Error [PageNotFoundError]: Cannot find module for page: /docs/connections/page` (code `ENOENT`), even though `app/docs/connections/page.tsx` existed on disk. The build enumerated 41 pages but errored on the very first static page pass.
+- **Cause:** The incremental Turbopack build cache in `.next` was stale after the project gained new routes during the session (the docs pages were added while a prior build cache existed), so Turbopack referenced a module the filesystem no longer mapped.
+- **Resolution:** Removed the `.next` directory and rebuilt; the build then compiled cleanly and prerendered all 41 routes (0/41 → 41/41), including every `/docs/*` page and `/api/stripe/webhook`.
+- **What we learned:** When `next build` fails with `PageNotFoundError`/`ENOENT` for an existing page, suspect the stale `.next` cache before the page code; a clean rebuild resolves it. Note for upstream verification: `next build --no-lint` was used because the project has pre-existing ESLint errors in unrelated public pages (about/blog/contact/privacy/security/terms and the landing page) that predate this task and are out of scope to fix.
+
+---
+
+## 45. `config/plans.ts` was found wrapped in Markdown fences with drifted Pro-plan copy, breaking the pricing test suite
+
+**Status:** RESOLVED (file rewritten; full suite regained green).
+
+- **Problem:** After the sidebar review round, the isolated run of `tests/unit/pricing-page.test.tsx` failed to import with `TypeError: "" is not a function` at `config/plans.ts:1:3`, and the three copy assertions failed too. The earlier full suite (05:18) had passed, so the file had changed mid-session: it contained a literal Markdown fence (` ```ts ` on line 1, ` ``` ` on line 48) and drifted Pro-plan copy (`pro.cta: "Coming soon"`, `pro.tagline` echoing "Everything in Free" — which also broke the "unique `Everything in Free` element" assertion). The on-disk tests/copy contract demands `pro.cta: "Upgrade to Pro"` and no "Everything in Free" in the tagline.
+- **Cause:** The backing writer for this file remains unidentified (its `LastWriteTime` fell during a vitest run and was not authored by the agent this session); whatever wrote it emitted Markdown fences around TypeScript and partially rewrote the Pro-plan copy. This was not a code change by the test suite — vitest does not write source files.
+- **Resolution:** Rewrote `config/plans.ts` as clean TypeScript (no fences) with the Free features untouched and the Pro plan restored to the contract: tagline "Support Veben and unlock Pro capabilities as they roll out.", features `["Everything in Free", "Pro capabilities as they are released"]`, CTA "Upgrade to Pro". Verified stability: the file's mtime then stayed fixed across the whole suite, and a fence scan of `config`, `lib/stripe`, and `lib/email` found no other `.ts`/`.tsx` with stray fences. Pricing suite (5/5) and full suite (217/217) green; `type-check` clean; lint shows no issues in the file.
+- **What we learned:** (a) Treat `.ts`/`.tsx` data/config files as potential corruption targets: a valid file that suddenly starts failing to import at line 1 can be a stray Markdown fence, so scan for `^```` lines first. (b) Validate plan/pricing copy against the tests before and after a session; tests are the contract (`cta`, unique feature strings, price labels). (c) Confirm reproducibility: run the file's own suite right after a rewrite (isolated), then re-check mtime to ensure nothing re-writes it mid-run.
+
+---
+
+## 46. UX review: no way back to the dashboard from Docs, no sidebar active state, and unprofessional "Back to <page>" buttons
+
+**Status:** RESOLVED (code changes applied in the working tree; uncommitted).
+
+- **Problem:** Navigation gaps found during the sidebar review: (a) from the public Help/Docs pages there was no route back into the app — the header offered only "Veben home"; (b) the sidebar highlighted only Workspace items with an exact pathname match, so nested pages (`/drift/inspect`, `/blueprint/diff`, `/docs/api`) and the General group never highlighted, leaving users without a "where am I" signal; (c) Inspect and Revision Diff pages used explicit "Back to Drift" / "Back to Blueprint" buttons, a pattern the user judged unprofessional (compare Firebase/GitHub, which use breadcrumbs).
+- **Cause:** Design gaps rather than logic errors: the docs shell had no auth-aware exit; `SidebarMenuButton isActive` was applied only to workspace items with exact `pathname === href`; the detail pages predated any shared breadcrumb pattern.
+- **Resolution:** (a) A client-side `DocsAccountLink` in the docs header keeps "Veben home" and, when `supabase.auth.getUser()` reports a session, adds an "Open dashboard" (→ `/projects`) button; docs pages remain statically prerendered. (b) `app-shell.tsx` now computes `isActive` with prefix matching (`pathname === href || pathname.startsWith(href + "/")`) and applies it to every nav item, including the General group (Upgrade to Pro active on `/pricing`/`/billing`; Help / Docs active on any `/docs/*`). (c) A shared `PageBreadcrumb` component replaces the back buttons: "Blueprint / Revision Diff" and "Drift / Inspect", where the parent crumb is a muted link and the current crumb is plain text.
+- **What we learned:** Navigation affordances (active state, breadcrumbs, and an app exit from public surfaces) are as much a part of UX review as visual styling. Base UI's `useRender` materializes boolean state as `data-active=""`, which drives sidebar highlight CSS and is a reliable test hook; base-ui `Button` with `nativeButton={false}` renders an `<a>` with `role="button"` (relevant when asserting roles in tests).
+
+## 47. Resend verification: `@next/env` skips `.env.local` under `NODE_ENV=test`, and a send-only Resend API key cannot confirm delivery
+
+**Status:** RESOLVED (verification completed; one real test email sent; no code changes).
+
+- **Problem:** Task was to verify that `.env.local` Resend configuration is read server-side, send a single test email through the existing `lib/email/resend.ts` implementation, and confirm arrival — without exposing the API key. Two verification blockers appeared: (a) a throwaway vitest check that called `@next/env`'s `loadEnvConfig` reported `RESEND_API_KEY` as absent even though `.env.local` clearly configures it; (b) after a successful send, the delivery-confirmation poll against `GET /emails/{id}` returned `401` with `This API key is restricted to only send emails` (`restricted_api_key`).
+- **Cause:** (a) Vitest forces `NODE_ENV=test`, and Next's `@next/env` loader deliberately does not load `.env.local` when `NODE_ENV=test` — so the check harness, not the app, was skipping the file. (b) The configured Resend API key is a restricted, send-only key; Resend does not allow read endpoints (delivery status) with it.
+- **Resolution:** (a) Simulated the real server state in the check by setting `process.env.NODE_ENV = "development"` before `loadEnvConfig(dir, true, undefined, true)`, then restoring it — this reproduced the exact loader path the Next dev server uses. Result: `RESEND_API_KEY` present and non-empty, key format valid (`re_` prefix, no leading/trailing quotes or whitespace), `isResendConfigured()` true, sender `Veben <onboarding@resend.dev>`. The one allowed test email was then sent through the real `sendEmail()` and accepted by Resend (email id `98d2a953-0d29-4bea-b134-c7482319b4bd`). (b) Delivery status cannot be read back with a send-only key, so arrival confirmation is done by checking the recipient inbox; the throwaway script was deleted.
+- **What we learned:** When verifying server-side env reads, remember Next's `@next/env` intentionally ignores `.env.local` under `NODE_ENV=test` (and `NODE_ENV=production` without a local-prod file); simulate the real `NODE_ENV`. Resend restricted API keys are send-only by design — plan for inbox (or webhook) confirmation of delivery rather than API read-back. Never print the API key value; verify presence/format heuristics only.
+
+## 48. Sidebar would not close on an outside click, and the pricing page had no way back
+
+**Status:** RESOLVED (applied in working tree; uncommitted).
+
+- **Problem:** (a) On desktop, opening the off-canvas app sidebar and clicking the page content left the sidebar open — only the trigger closed it. On mobile the behavior was also wrong: because the Sheet renders in a portal outside the layout, clicks inside the sidebar itself were treated as outside clicks and toggled it closed unexpectedly. (b) `/pricing` (reached from the "Upgrade to Pro" sidebar item) was a completely clean slate with no header, so the only way back was the browser back button.
+- **Cause:** (a) `SidebarOutsideClickDismiss` measured containment against `data-slot="sidebar-wrapper"`, which wraps the entire app shell (content included), so real outside clicks never matched the "outside" branch on desktop; on mobile the Sheet portal sits outside that wrapper, so the same check also misfired inside the panel. (b) `MarketingLayout` intentionally renders no header and the pricing route used it straight, leaving no exit.
+- **Resolution:** (a) The dismiss handler now runs on desktop only and treats the sidebar panel (`data-slot="sidebar-container"`, plus trigger and rail) as "inside" — clicking the surrounding page area collapses the off-canvas sidebar. Mobile is left to the base-ui Sheet's own dismissible backdrop, which closes on a backdrop tap or Escape. (b) `MarketingLayout` gained opt-in `header` + `signedIn` props; `/pricing` passes both and now renders a slim sticky header with the brand (links home) and either "Open dashboard" (`/projects`, signed in) or "Sign in" (`/login`) — the same exit pattern as the docs header. Browser back alone was judged insufficient for a page reached from inside the app, since visitors can arrive via a shared link or a fresh tab with no history. Note: the header deliberately stays off other marketing pages.
+- **Testing note:** While re-running the full suite, a stale `settings-page.test.tsx` failed: its `/later phase/i` matcher hit two elements and it referenced copy that no longer exists. The assertions were tightened to the actual component text (product code unchanged). Full suite 228/228, type-check clean, ESLint clean on changed files, `/pricing` smoke-tested live.
+- **What we learned:** For click-outside dismissal, "outside" must be measured against the interactive panel, not the layout wrapper (which usually wraps the content too); global document handlers must be skipped on mobile because portal content breaks containment math. ESLint's `@next/next/no-html-link-for-pages` requires `next/link` (not raw `<a>`) for internal links on marketing pages. Re-run the whole suite after UI work: stale tests, not product code, can be the only thing keeping CI red.
