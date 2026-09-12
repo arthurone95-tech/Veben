@@ -8,11 +8,12 @@ import { blueprints, revisions } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
+import { uuidSchema } from "@/lib/utils/uuid";
 import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 
 const LockBlueprintSchema = z.object({
-  projectId: z.string().uuid(),
+  projectId: uuidSchema,
   content: z.string().trim().min(1, "Blueprint content is required."),
   reason: z.string().trim().max(1000).optional(),
 });

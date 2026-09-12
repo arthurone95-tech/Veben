@@ -8,12 +8,13 @@ import { deviations, projects, snapshots } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getOwnedWorkspaceOrNull, getProjectWithAccess } from "@/lib/db/access";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
+import { uuidSchema } from "@/lib/utils/uuid";
 import { deviationBand } from "@/lib/utils/deviation-band";
 import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 
 const CreateProjectSchema = z.object({
-  workspaceId: z.string().uuid(),
+  workspaceId: uuidSchema,
   name: z.string().trim().min(1, "Project name is required.").max(120),
   repoUrl: z.string().trim().url("Repository URL must be a valid URL.").max(500).optional().or(z.literal("")),
 });
@@ -71,7 +72,7 @@ export async function createProjectAction(input: {
 }
 
 const UpdateProjectRepoSchema = z.object({
-  projectId: z.string().uuid(),
+  projectId: uuidSchema,
   repoUrl: z.string().trim().url("Repository URL must be a valid URL.").max(500).optional().or(z.literal("")),
 });
 
