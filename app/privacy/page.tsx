@@ -97,7 +97,7 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Functionality cookies:</strong> These are used to recognize you
-              when you return to our Service. We'll personalize our content for you,
+              when you return to our Service. We&apos;ll personalize our content for you,
               remember your choices, and track your preferences.
             </li>
           </ul>
@@ -125,7 +125,7 @@ export default function PrivacyPage() {
           <p className="text-muted-foreground max-w-2xl">
             We may update this privacy policy from time to time. We will notify
             of any changes by posting the new privacy policy on this page and
-            updating the "last updated" date.
+            updating the &quot;last updated&quot; date.
           </p>
         </section>
 

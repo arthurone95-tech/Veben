@@ -20,7 +20,7 @@ export default function BlogPage() {
               Why Intent Tracking Matters for Growing Teams
             </h3>
             <p className="text-muted-foreground mb-3">
-              As teams grow, the gap between intent and implementation widens. Here's
+              As teams grow, the gap between intent and implementation widens. Here&apos;s
               why tracking intent matters for sustainable growth.
             </p>
             <a href="#" className="text-primary hover:text-primary/80">

@@ -35,7 +35,7 @@ export default function AboutPage() {
           <h2 className="text-2xl font-semibold">Our Team</h2>
           <p className="text-muted-foreground max-w-2xl">
             Built by a small team of engineers and researchers who understand both
-            software development and the importance of intent tracking. We're
+            software development and the importance of intent tracking. We&apos;re
             bootstrapped and independent, with no outside investors.
           </p>
         </section>
@@ -43,7 +43,7 @@ export default function AboutPage() {
         <section className="space-y-8">
           <h2 className="text-2xl font-semibold">Get in Touch</h2>
           <p className="text-muted-foreground">
-            Have questions or want to learn more? We'd love to hear from you.
+            Have questions or want to learn more? We&apos;d love to hear from you.
           </p>
           <div className="mt-4">
             <a href="mailto:hello@veben.app" className="text-primary hover:text-primary/80">

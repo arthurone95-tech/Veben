@@ -15,7 +15,7 @@ export default function TermsPage() {
         <section className="space-y-8">
           <h2 className="text-2xl font-semibold">Acceptance of Terms</h2>
           <p className="text-muted-foreground max-w-2xl">
-            By accessing or using Veben (the "Service"), you agree to be bound by
+            By accessing or using Veben (the &quot;Service&quot;), you agree to be bound by
             these Terms of Service, all applicable laws and regulations, and
             agree that you are compliant with any applicable local laws. If you
             disagree with any part of these terms, you may not access the Service.
@@ -27,7 +27,7 @@ export default function TermsPage() {
           <ol className="list-decimal pl-6 text-muted-foreground space-y-2">
             <li>
               Permission is granted to temporarily download one copy of the materials
-              (information or software) on Veben's website for personal, non-commercial
+              (information or software) on Veben&apos;s website for personal, non-commercial
               transitory viewing only. This is the grant of a license, not a transfer of
               title, and under this license you may not:
             </li>
@@ -36,9 +36,9 @@ export default function TermsPage() {
             <li>modify or copy the materials;</li>
             <li>use the materials for any commercial purpose, or for any public display
               (commercial or non-commercial);</li>
-            <li>attempt to reverse engineer any software contained on Veben's website;</li>
+            <li>attempt to reverse engineer any software contained on Veben&apos;s website;</li>
             <li>remove any copyright or other proprietary notations from the materials; or</li>
-            <li>transfer the materials to another person or "mirror" the materials on any
+            <li>transfer the materials to another person or &quot;mirror&quot; the materials on any
               other server.</li>
           </ul>
         </section>
@@ -98,7 +98,7 @@ export default function TermsPage() {
               of such damages.
           </p>
           <p className="text-muted-foreground mt-4">
-            In no event shall Veben's total liability to you for all damages,
+            In no event shall Veben&apos;s total liability to you for all damages,
             losses, and causes of action (whether in contract, tort (including
             negligence), or otherwise) exceed the amount of, if any, fees you have
             paid Veben in the twelve (12) months prior to the cause of action.

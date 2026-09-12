@@ -17,7 +17,7 @@ export default function ContactPage() {
           <h2 className="text-2xl font-semibold">Get in Touch</h2>
           <p className="text-muted-foreground max-w-2xl">
             Have questions, feedback, or want to discuss a potential collaboration?
-            We'd love to hear from you.
+            We&apos;d love to hear from you.
           </p>
         </section>
 

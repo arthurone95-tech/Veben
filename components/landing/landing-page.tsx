@@ -90,19 +90,6 @@ function InstagramMark({ className }: { className?: string }) {
   );
 }
 
-function WhatsAppMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-      className={className ?? "size-4"}
-    >
-      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.39 1.26 4.8L2 22l5.42-1.35a9.9 9.9 0 0 0 4.62 1.14h.01c5.46 0 9.9-4.45 9.9-9.91C21.95 6.45 17.5 2 12.04 2Zm5.76 14.02c-.24.68-1.4 1.3-1.94 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.17-4.94-4.36-.14-.19-1.18-1.57-1.18-3 0-1.42.75-2.12 1.02-2.41.27-.29.58-.37.78-.37.2 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2 .89 2.15.07.14.12.31.02.5-.1.19-.15.31-.29.48-.14.17-.3.37-.43.5-.14.14-.29.29-.13.57.17.29.75 1.24 1.61 2 1.1.98 2.03 1.29 2.32 1.43.29.14.46.12.63-.07.17-.19.72-.84.92-1.13.19-.29.39-.24.65-.14.27.1 1.7.8 1.99.94.29.14.48.21.55.33.07.12.07.68-.17 1.36Z" />
-    </svg>
-  );
-}
-
 const FEATURES = [
   {
     icon: LockIcon,
@@ -187,7 +174,7 @@ export function LandingPage() {
               How it works
             </a>
             <a href="#who" className="transition-colors hover:text-foreground">
-              Who it's for
+              Who it&apos;s for
             </a>
             <a href="/pricing" className="transition-colors hover:text-foreground">
               Pricing
@@ -272,7 +259,7 @@ export function LandingPage() {
               Write your intent once. Lock it.
             </h2>
             <p className="mt-6 text-lg text-muted-foreground md:text-xl">
-              Capture the project's true reason in plain English. Veben locks it as an immutable
+              Capture the project&apos;s true reason in plain English. Veben locks it as an immutable
               Blueprint, so every later decision has a fixed reference point.
             </p>
           </Reveal>
@@ -457,7 +444,7 @@ export function LandingPage() {
         <section id="who" className="border-t border-border bg-card/40">
           <div className="mx-auto w-full max-w-7xl px-5 py-24 md:px-8 md:py-32">
             <Reveal className="mx-auto max-w-3xl text-center">
-              <p className="text-sm font-medium text-primary">Who it's for</p>
+              <p className="text-sm font-medium text-primary">Who it&apos;s for</p>
               <h2 className="mt-4 font-sans text-4xl font-semibold tracking-tight text-balance md:text-6xl">
                 Built for the people behind the output.
               </h2>

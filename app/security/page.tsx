@@ -47,7 +47,7 @@ export default function SecurityPage() {
             </li>
             <li>
               API token scopes for GitHub connections request the minimum classic
-              OAuth scope required: "repo" for read-only private repository access.
+              OAuth scope required: &quot;repo&quot; for read-only private repository access.
             </li>
           </ul>
         </section>
@@ -72,7 +72,7 @@ export default function SecurityPage() {
           <ul className="list-disc pl-5 text-muted-foreground space-y-2">
             <li>
               All incoming webhooks (GitHub, Vercel, Sentry, Inngest) require
-              signature verification using the provider's webhook secret before
+              signature verification using the provider&apos;s webhook secret before
               processing. Verification uses crypto.timingSafeEqual for constant-time
               comparison.
             </li>
