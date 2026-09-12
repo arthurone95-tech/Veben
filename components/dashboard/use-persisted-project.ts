@@ -6,7 +6,7 @@ import * as React from "react";
 const PROJECT_KEY = "veben-project";
 
 /**
- * Remembers the last selected project and restores it on Blueprint / Drift.
+ * Remembers the last selected project and restores it on Blueprint / Drift / As-Built / History.
  * The URL keeps acting as the source of truth; persistence only fills in the
  * gap when no `project` search param is present.
  */
@@ -17,7 +17,7 @@ export function usePersistedProject({
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
-  basePath: "/blueprint" | "/drift" | "/as-built";
+  basePath: "/blueprint" | "/drift" | "/as-built" | "/history";
 }) {
   const router = useRouter();
 

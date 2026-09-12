@@ -1,0 +1,373 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import {
+  ActivityIcon,
+  GitCommitIcon,
+  HistoryIcon,
+  Loader2Icon,
+  ShieldAlertIcon,
+  TextCursorIcon,
+  TrendingUpIcon,
+  RefreshCwIcon,
+  SearchCheckIcon,
+  ExternalLink,
+} from "lucide-react";
+import { cn } from "cn";
+import {
+  Button,
+} from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/shared/empty-state";
+import { ProjectPicker } from "@/components/dashboard/project-picker";
+import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
+import { StatusBanner } from "@/components/shared/status-banner";
+import { Skeleton } from "@/components/ui/skeleton";
+import { HistoryEvent } from "@/lib/actions/history";
+
+export function HistoryPage({
+  projects,
+  projectId,
+  history,
+  hasWorkspace,
+  workspaceId,
+}: {
+  projects: { id: string; name: string }[];
+  projectId: string | null;
+  history: HistoryEvent[];
+  hasWorkspace: boolean;
+  workspaceId: string | null;
+}) {
+  const router = useRouter();
+  // Fix: Explicitly type the basePath to avoid TypeScript issues
+  const basePath: "/blueprint" | "/drift" | "/as-built" | "/history" = "/history";
+  usePersistedProject({ projects, projectId, basePath });
+  const [filter, setFilter] = React.useState<HistoryFilter>("all");
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const handleRefetch = async () => {
+    if (!projectId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      // In a real implementation, we would refetch the data
+      // For now, we'll just refresh the page
+      router.refresh();
+    } catch (err) {
+      setError("Failed to load history");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Handler functions for navigation
+  const handleInspect = (deviationId: string | null, inspectionId: string) => {
+    if (!projectId || !workspaceId) return;
+    // Navigate to inspection detail page
+    const params = new URLSearchParams({
+      ws: workspaceId,
+      project: projectId,
+      inspection: inspectionId,
+    });
+    router.push(`/drift/inspect?${params.toString()}`);
+  };
+
+  const handleViewRevisionDiff = (revisionId: string) => {
+    if (!projectId || !workspaceId) return;
+    // Navigate to revision diff page
+    const params = new URLSearchParams({
+      ws: workspaceId,
+      project: projectId,
+      revision: revisionId,
+    });
+    router.push(`/blueprint/diff?${params.toString()}`);
+  };
+
+  const filteredHistory = history.filter((event) => {
+    if (filter === "all") return true;
+    return event.type === filter;
+  });
+
+  if (!hasWorkspace) {
+    return (
+      <EmptyState
+        icon={<HistoryIcon className="size-6" />}
+        title="No workspace yet"
+        description="Create a workspace and a project to start viewing history."
+      />
+    );
+  }
+
+  if (!projectId) {
+    return (
+      <div className="space-y-6">
+        <h1 className="font-sans text-2xl font-semibold tracking-tight">History</h1>
+        <ProjectPicker projects={projects} value={null} basePath={basePath} />
+        <EmptyState
+          icon={<HistoryIcon className="size-6" />}
+          title="Select a project"
+          description="Choose a project to view its history."
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">History</h1>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className={cn(
+                "border border-input bg-background px-3 py-2 text-sm rounded-md",
+                filter === "all" && "bg-muted"
+              )}
+            >
+              {filter === "all" ? (
+                <span>All</span>
+              ) : (
+                <span>
+                  {filter === "revision" && "Revisions"}
+                  {filter === "inspection" && "Inspections"}
+                  {filter === "deviation" && "Deviations"}
+                  {filter === "foundation" && "Foundation"}
+                  {filter === "commit" && "Commits"}
+                </span>
+              )}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right">
+              <DropdownMenuItem
+                onClick={() => setFilter("all")}
+                className={cn(
+                  filter === "all" && "bg-accent text-accent-foreground",
+                  "text-sm"
+                )}
+              >
+                All
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setFilter("revision")}
+                className={cn(
+                  filter === "revision" && "bg-accent text-accent-foreground",
+                  "text-sm"
+                )}
+              >
+                Revisions
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setFilter("inspection")}
+                className={cn(
+                  filter === "inspection" && "bg-accent text-accent-foreground",
+                  "text-sm"
+                )}
+              >
+                Inspections
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setFilter("deviation")}
+                className={cn(
+                  filter === "deviation" && "bg-accent text-accent-foreground",
+                  "text-sm"
+                )}
+              >
+                Deviations
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setFilter("foundation")}
+                className={cn(
+                  filter === "foundation" && "bg-accent text-accent-foreground",
+                  "text-sm"
+                )}
+              >
+                Foundation
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setFilter("commit")}
+                className={cn(
+                  filter === "commit" && "bg-accent text-accent-foreground",
+                  "text-sm"
+                )}
+              >
+                Commits
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <ProjectPicker projects={projects} value={projectId} basePath={basePath} />
+      </div>
+
+      {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}
+
+      {loading && !history.length ? (
+        <div className="space-y-4">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-32 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      ) : filteredHistory.length === 0 ? (
+        <EmptyState
+          icon={<HistoryIcon className="size-6" />}
+          title="No history yet"
+          description={
+            filter === "all"
+              ? "No history events found for this project."
+              : `No ${filter} found for this project.`
+          }
+        />
+      ) : (
+        <div className="space-y-4">
+          {filteredHistory.map((event) => (
+            <HistoryEventCard
+              key={event.id}
+              event={event}
+              onInspect={handleInspect}
+              onViewRevisionDiff={handleViewRevisionDiff}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="flex justify-end">
+        <Button onClick={handleRefetch} className="ml-2">
+          {loading ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+          {loading ? "Refreshing..." : "Refresh"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+type HistoryFilter = "all" | "revision" | "inspection" | "deviation" | "foundation" | "commit";
+
+interface HistoryEventCardProps {
+  event: HistoryEvent;
+  onInspect: (deviationId: string | null, inspectionId: string) => void;
+  onViewRevisionDiff: (revisionId: string) => void;
+}
+
+function HistoryEventCard({
+  event,
+  onInspect,
+  onViewRevisionDiff,
+}: HistoryEventCardProps) {
+  const getTypeInfo = (type: HistoryEvent["type"]) => {
+    switch (type) {
+      case "revision":
+        return {
+          label: "Revision",
+          icon: TextCursorIcon,
+          color: "bg-blue-500 text-blue-100",
+        };
+      case "inspection":
+        return {
+          label: "Inspection",
+          icon: ShieldAlertIcon,
+          color: "bg-red-500 text-red-100",
+        };
+      case "deviation":
+        return {
+          label: "Deviation",
+          icon: TrendingUpIcon,
+          color: "bg-amber-500 text-amber-100",
+        };
+      case "foundation":
+        return {
+          label: "Foundation",
+          icon: ShieldAlertIcon,
+          color: "bg-red-500 text-red-100",
+        };
+      case "commit":
+        return {
+          label: "Commit",
+          icon: GitCommitIcon,
+          color: "bg-green-500 text-green-100",
+        };
+      default:
+        return {
+          label: "Event",
+          icon: HistoryIcon,
+          color: "bg-gray-500 text-gray-100",
+        };
+      }
+    };
+
+  const { label, icon, color } = getTypeInfo(event.type);
+
+  return (
+    <div className="border border-border bg-background p-4 rounded-lg">
+      <div className="flex items-start space-x-3">
+        <div className="flex-shrink-0">
+          <div className={cn(color, "h-8 w-8 flex items-center justify-center rounded-full shrink-0")}>
+            {/* Fix: Use React.createElement to properly create the icon component */}
+            {React.createElement(icon)}
+          </div>
+        </div>
+        <div className="flex-1 space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="font-sans text-lg font-semibold">{label}</h2>
+            <time className="text-xs text-muted-foreground">
+              {new Date(event.timestamp).toLocaleString()}
+            </time>
+          </div>
+          <p className="text-sm">{event.title}</p>
+          {event.description && (
+            <p className="text-xs text-muted-foreground truncate max-w-[200px]">
+              {event.description}
+            </p>
+          )}
+          <div className="flex items-center space-x-2 text-xs">
+            {event.type === "inspection" && event.inspectionData && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  // Navigate to inspection detail page
+                  const deviationId = event.inspectionData?.deviationId ?? null;
+                  onInspect(deviationId, event.id);
+                }}
+                disabled={!event.inspectionData}
+              >
+                <SearchCheckIcon className="h-3 w-3" />
+              </Button>
+            )}
+            {event.type === "revision" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  // Navigate to revision diff page
+                  onViewRevisionDiff(event.id);
+                }}
+              >
+                <ExternalLink className="h-3 w-3" />
+              </Button>
+            )}
+            {event.type === "deviation" && event.deviationData && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  // Trigger inspection for this deviation
+                  const snapshotId = event.deviationData?.snapshotId ?? null;
+                  onInspect(snapshotId, event.id);
+                }}
+              >
+                <SearchCheckIcon className="h-3 w-3" />
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

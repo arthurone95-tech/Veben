@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 
-/** Project selector used by Blueprint / Drift pages (scope = selected workspace). */
+/** Project selector used by Blueprint / Drift / As-Built / History pages (scope = selected workspace). */
 export function ProjectPicker({
   projects,
   value,
@@ -18,7 +18,7 @@ export function ProjectPicker({
 }: {
   projects: { id: string; name: string }[];
   value: string | null;
-  basePath: "/blueprint" | "/drift" | "/as-built";
+  basePath: "/blueprint" | "/drift" | "/as-built" | "/history";
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();

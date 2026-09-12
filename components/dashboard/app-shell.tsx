@@ -62,9 +62,8 @@ const NAV = [
   { label: "Drift", href: "/drift", icon: ActivityIcon },
   { label: "As-Built", href: "/as-built", icon: BoxesIcon },
   { label: "Connections", href: "/connections", icon: CableIcon },
+  { label: "History", href: "/history", icon: HistoryIcon },
 ];
-
-const SOON_NAV = [{ label: "History", icon: HistoryIcon }];
 
 function AppNav() {
   const pathname = usePathname();
@@ -81,18 +80,6 @@ function AppNav() {
               >
                 <item.icon />
                 <span>{item.label}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-          <SidebarSeparator />
-          {SOON_NAV.map((item) => (
-            <SidebarMenuItem key={item.label}>
-              <SidebarMenuButton aria-disabled className="text-muted-foreground/70">
-                <item.icon />
-                <span>{item.label}</span>
-                <span className="ml-auto text-[10px] uppercase tracking-wide text-muted-foreground/60">
-                  Soon
-                </span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
@@ -214,6 +201,22 @@ export function AppShell({
     window.localStorage.setItem("veben-theme", dark ? "dark" : "light");
   }
 
+  React.useEffect(() => {
+    const sidebar = document.querySelector('[data-slot="sidebar-wrapper"]') as HTMLElement | null;
+    const sidebarTrigger = document.querySelector('[data-sidebar="trigger"]') as HTMLElement | null;
+    const { toggleSidebar } = useSidebar();
+    if (sidebar && sidebarTrigger) {
+      const handleClick = (event: MouseEvent) => {
+        const target = event.target as Node | null;
+        if (target && !sidebar.contains(target) && !sidebarTrigger.contains(target)) {
+          toggleSidebar();
+        }
+      };
+      document.addEventListener("click", handleClick);
+      return () => document.removeEventListener("click", handleClick);
+    }
+  }, []);
+
   return (
     <SidebarProvider>
       <Sidebar collapsible="offcanvas">
@@ -234,19 +237,23 @@ export function AppShell({
               variant="outline"
               className="h-8 w-full justify-start gap-2"
               onClick={() => setCreateOpen(true)}
+              disabled={!activeWorkspaceId}
             >
               <PlusIcon />
               New workspace
             </Button>
+            <span className="text-xs text-muted-foreground capitalize capitalize-normal">{
+              activeWorkspaceId ? "Switch workspace" : "Create a workspace"
+            }</span>
             <CreateWorkspaceDialog
-              open={createOpen}
-              onOpenChange={setCreateOpen}
-              onCreated={(ws) =>
-                setWorkspaces((prev) =>
-                  prev.some((w) => w.id === ws.id) ? prev : [...prev, ws],
-                )
-              }
-            />
+                open={createOpen}
+                onOpenChange={setCreateOpen}
+                onCreated={(ws) =>
+                    setWorkspaces((prev) =>
+                      prev.some((w) => w.id === ws.id) ? prev : [...prev, ws],
+                    )
+                  }
+                />
           </div>
         </SidebarHeader>
         <SidebarContent>
