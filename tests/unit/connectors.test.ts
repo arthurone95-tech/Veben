@@ -50,3 +50,24 @@ describe("sentryConnector.normalize", () => {
     expect(g.eventCount).toBe(7);
   });
 });
+
+describe("sentryConnector.normalize · eventCount coercion (Fix 1)", () => {
+  it("coerces a string count into the numeric eventCount", () => {
+    const raw = { errorGroups: [{ release: null, issue: { id: 1, title: "E", count: "2", status: "unresolved" } }] };
+    const result = sentryConnector.normalize(raw);
+    expect(result.errorGroups![0].eventCount).toBe(2);
+  });
+
+  it("keeps numeric counts working", () => {
+    const raw = { errorGroups: [{ release: null, issue: { id: 2, title: "E", count: 9, status: "unresolved" } }] };
+    const result = sentryConnector.normalize(raw);
+    expect(result.errorGroups![0].eventCount).toBe(9);
+  });
+
+  it("safely becomes 0 when the count is missing or null", () => {
+    const rawNoCount = { errorGroups: [{ release: null, issue: { id: 3, title: "E", status: "unresolved" } }] };
+    const rawNull = { errorGroups: [{ release: null, issue: { id: 4, title: "E", count: null, status: "unresolved" } }] };
+    expect(sentryConnector.normalize(rawNoCount).errorGroups![0].eventCount).toBe(0);
+    expect(sentryConnector.normalize(rawNull).errorGroups![0].eventCount).toBe(0);
+  });
+});

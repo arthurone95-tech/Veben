@@ -13,11 +13,14 @@ interface RawIssue {
   id?: number;
   title?: string;
   level?: string;
-  count?: number;
+  /** Sentry reports `count` as a string even when the value is numeric. */
+  count?: number | string;
   status?: string;
   permalink?: string;
   firstSeen?: string;
   lastSeen?: string;
+  firstRelease?: { version?: string } | null;
+  lastRelease?: { version?: string } | null;
 }
 
 async function sentryGet<T>(path: string, token: string, query?: Record<string, string | number | undefined>): Promise<T> {
@@ -40,11 +43,16 @@ export async function listSentryProjects(token: string, org: string) {
   return projects.map((p) => ({ slug: p.slug, name: p.name, id: p.id }));
 }
 
-/** Latest release version for an issue (used to link Runtime Error to a commit). */
-async function issueRelease(token: string, issueId: number): Promise<string | null> {
+/** Release version for an issue, resolved from the single-issue payload (the
+ *  dedicated `/issues/{id}/releases/latest/` endpoint returns 404 for these
+ *  projects, so it must not be used for the As-Built path). */
+async function issueReleaseFromDetail(token: string, issueId: number): Promise<string | null> {
   try {
-    const releases = await sentryGet<{ version?: string }[]>(`/issues/${issueId}/releases/latest/`, token);
-    return releases[0]?.version ?? null;
+    const detail = await sentryGet<{
+      lastRelease?: { version?: string } | null;
+      firstRelease?: { version?: string } | null;
+    }>(`/issues/${issueId}/`, token);
+    return detail.lastRelease?.version ?? detail.firstRelease?.version ?? null;
   } catch {
     return null;
   }
@@ -74,10 +82,13 @@ export const sentryConnector = {
       },
     );
     const withReleases = await Promise.all(
-      issues.map(async (issue) => ({
-        issue,
-        release: issue.id ? await issueRelease(params.accessToken, issue.id) : null,
-      })),
+      issues.map(async (issue) => {
+        let release = issue.lastRelease?.version ?? issue.firstRelease?.version ?? null;
+        if (release === null && issue.id) {
+          release = await issueReleaseFromDetail(params.accessToken, issue.id);
+        }
+        return { issue, release };
+      }),
     );
     return { errorGroups: withReleases };
   },
@@ -89,7 +100,7 @@ export const sentryConnector = {
         id: String(issue.id ?? idx),
         title: issue.title ?? "",
         level: issue.level ?? "error",
-        eventCount: issue.count ?? 0,
+        eventCount: Number(issue.count ?? 0),
         release: entry.release,
         status: issue.status ?? "unresolved",
         permalink: issue.permalink ?? "",

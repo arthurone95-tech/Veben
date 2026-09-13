@@ -23,7 +23,7 @@ import { githubConnector, fetchGitHubCommitDetail } from "@/lib/connectors/githu
 import { vercelConnector } from "@/lib/connectors/vercel";
 import { sentryConnector } from "@/lib/connectors/sentry";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
-import { friendlyProviderMessage } from "@/lib/connectors/errors";
+import { friendlyProviderMessage, providerDiagnostic, type ProviderDiagnostic } from "@/lib/connectors/errors";
 import { upsertCommits, upsertDeployments, upsertErrorGroups } from "@/lib/db/upserts";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
 import { computeDeviation } from "@/lib/engine/deviation-v2";
@@ -47,6 +47,8 @@ export interface CaptureResult {
   partial?: boolean;
   /** Provider labels whose data could not be obtained (Vercel / Sentry). */
   unavailable?: string[];
+  /** Safe, credential-free diagnostics for enrichment provider failures. */
+  diagnostics?: ProviderDiagnostic[];
 }
 
 type FailedCapture = { ok: false; code: CaptureResult["code"]; error: string };
@@ -155,22 +157,36 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
   }
 
   // Sentry: enrichment. Keep successful data when it fails, flag partial.
+  // Fix 3: preserve safe diagnostics (provider, operation, HTTP status, message)
+  // instead of flattening every failure into just "Sentry unavailable".
+  const diagnostics: ProviderDiagnostic[] = [];
   let errorRows: NormalizedErrorGroup[] = [];
   if (tokens.sentry?.token && !tokens.sentry.decryptError) {
     const cfg = tokens.sentry.config ?? {};
     const org = typeof cfg.org === "string" ? cfg.org : undefined;
     const projectCfg = typeof cfg.project === "string" ? cfg.project : undefined;
     if (org && projectCfg) {
+      let operation = "fetchData";
       try {
         const raw = await sentryConnector.fetchData({ accessToken: tokens.sentry.token, org, project: projectCfg });
+        operation = "normalize";
         errorRows = sentryConnector.normalize(raw).errorGroups ?? [];
+        operation = "upsertErrorGroups";
         await upsertErrorGroups(projectId, errorRows);
-      } catch {
+      } catch (err) {
         unavailable.push("Sentry");
+        diagnostics.push(providerDiagnostic(err, { provider: "sentry", operation }));
       }
     }
   } else if (tokens.sentry?.decryptError) {
     unavailable.push("Sentry");
+    diagnostics.push({
+      provider: "Sentry",
+      operation: "decryptCredential",
+      status: null,
+      message: "The stored Sentry credential could not be decrypted.",
+      capturedAt: new Date().toISOString(),
+    });
   }
 
   // Prefer the full commit SHA when the deployment ref is a short form.
@@ -230,6 +246,7 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
     commits: commitRows.length,
     partial: unavailable.length > 0,
     unavailable,
+    diagnostics,
   };
 }
 

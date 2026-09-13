@@ -198,6 +198,9 @@ describe("captureProjectSnapshot · provider failure handling (Round 3)", () => 
       expect(result.partial).toBe(true);
       expect(result.unavailable).toEqual(["Sentry"]);
       expect(result.snapshotId).toBe("snap1");
+      expect(result.diagnostics).toEqual([
+        { provider: "Sentry", operation: "fetchData", status: null, message: "down", capturedAt: expect.any(String) },
+      ]);
     }
   });
 
@@ -217,6 +220,54 @@ describe("captureProjectSnapshot · provider failure handling (Round 3)", () => 
     if (result.ok) {
       expect(result.partial).toBe(true);
       expect(result.unavailable).toEqual(["Vercel", "Sentry"]);
+    }
+  });
+
+  it("records a normalize-stage diagnostic when Sentry normalization throws", async () => {
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }, { provider: "vercel", accessToken: "t", config: null }, { provider: "sentry", accessToken: "t", config: { org: "acme", project: "web" } }]);
+    (githubFetchData ).mockResolvedValue({ data: COMMITS });
+    (githubNormalize ).mockReturnValue({ commits: COMMITS });
+    (vercelFetchData ).mockResolvedValue({ data: DEPLOYMENTS });
+    (vercelNormalize ).mockReturnValue({ deployments: DEPLOYMENTS });
+    (sentryFetchData ).mockResolvedValue({ data: ERROR_GROUPS });
+    (sentryNormalize ).mockImplementation(() => {
+      throw new Error("Invalid input: expected number, received string");
+    });
+    selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: "dpl_1", metadata: {}, capturedAt: new Date() }]);
+    selectQueue.push([]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.partial).toBe(true);
+      expect(result.unavailable).toEqual(["Sentry"]);
+      expect(result.diagnostics).toEqual([
+        { provider: "Sentry", operation: "normalize", status: null, message: "Invalid input: expected number, received string", capturedAt: expect.any(String) },
+      ]);
+    }
+  });
+
+  it("never exposes credentials inside Sentry diagnostics", async () => {
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }, { provider: "vercel", accessToken: "t", config: null }, { provider: "sentry", accessToken: "t", config: { org: "acme", project: "web" } }]);
+    (githubFetchData ).mockResolvedValue({ data: COMMITS });
+    (githubNormalize ).mockReturnValue({ commits: COMMITS });
+    (vercelFetchData ).mockResolvedValue({ data: DEPLOYMENTS });
+    (vercelNormalize ).mockReturnValue({ deployments: DEPLOYMENTS });
+    (sentryFetchData ).mockRejectedValue(new Error("Authorization: Bearer super_secret_access_token_xyz failed"));
+    selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: "dpl_1", metadata: {}, capturedAt: new Date() }]);
+    selectQueue.push([]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.partial).toBe(true);
+      expect(result.unavailable).toEqual(["Sentry"]);
+      expect(JSON.stringify(result.diagnostics)).not.toContain("super_secret_access_token_xyz");
+      expect(JSON.stringify(result.diagnostics)).toContain("Bearer [REDACTED]");
     }
   });
 

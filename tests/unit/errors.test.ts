@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, friendlyProviderMessage } from "@/lib/connectors/errors";
+import { ApiError, friendlyProviderMessage, providerDiagnostic } from "@/lib/connectors/errors";
 
 const RATE_LIMIT_COPY = "Unavailable - API rate limit exceeded.";
 
@@ -61,5 +61,42 @@ describe("ApiError", () => {
     const err = new ApiError(400, "x".repeat(2000));
     expect(err.detail.length).toBe(500);
     expect(err.status).toBe(400);
+  });
+});
+
+describe("providerDiagnostic (Fix 3)", () => {
+  it("preserves provider, operation, and HTTP status for an ApiError", () => {
+    const diag = providerDiagnostic(new ApiError(403, "Access denied for resource"), {
+      provider: "sentry",
+      operation: "fetchData",
+    });
+    expect(diag.provider).toBe("Sentry");
+    expect(diag.operation).toBe("fetchData");
+    expect(diag.status).toBe(403);
+    expect(diag.message).toContain("Access denied for resource");
+    expect(typeof diag.capturedAt).toBe("string");
+  });
+
+  it("redacts bearer-token material from the diagnostic message", () => {
+    const diag = providerDiagnostic(new ApiError(401, "Authorization: Bearer super_secret_token_xyz rejected"), {
+      provider: "sentry",
+      operation: "fetchData",
+    });
+    expect(diag.message).not.toContain("super_secret_token_xyz");
+    expect(diag.message).toContain("Bearer [REDACTED]");
+  });
+
+  it("keeps status null for non-HTTP errors but preserves the message", () => {
+    const diag = providerDiagnostic(new Error("Invalid input mapping failed"), {
+      provider: "sentry",
+      operation: "normalize",
+    });
+    expect(diag.status).toBeNull();
+    expect(diag.message).toBe("Invalid input mapping failed");
+  });
+
+  it("truncates long messages to a bounded length", () => {
+    const diag = providerDiagnostic(new Error("x".repeat(5000)), { provider: "sentry", operation: "normalize" });
+    expect(diag.message.length).toBeLessThanOrEqual(300);
   });
 });

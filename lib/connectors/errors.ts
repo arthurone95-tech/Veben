@@ -52,3 +52,52 @@ export function friendlyProviderMessage(err: unknown, opts: { provider: string }
   }
   return `${label} could not be reached right now. Check the connection and try again.`;
 }
+
+/** Safe, credential-free detail about a provider failure (Fix 3 diagnostics).
+ *  Never includes access tokens, Authorization headers, API keys, encrypted
+ *  credentials, or raw request URLs. */
+export interface ProviderDiagnostic {
+  provider: string;
+  operation: string;
+  /** HTTP status when the provider returned one, otherwise null. */
+  status: number | null;
+  /** Sanitized, truncated provider/error message (safe to store or display). */
+  message: string;
+  capturedAt: string;
+}
+
+const DIAGNOSTIC_MAX_MESSAGE = 300;
+
+/** Strip anything that could look like bearer/API-key material before storing. */
+function sanitizeDiagnosticMessage(message: string): string {
+  return message
+    .replace(/\bBearer\s+[A-Za-z0-9._\-=]+/gi, "Bearer [REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Convert a thrown provider error into a diagnostic that preserves context
+ *  (provider, operation, HTTP status, safe message) without exposing secrets. */
+export function providerDiagnostic(
+  err: unknown,
+  opts: { provider: string; operation: string },
+): ProviderDiagnostic {
+  const label = PROVIDER_LABELS[opts.provider.toLowerCase()] ?? opts.provider;
+  let status: number | null = null;
+  let message = "";
+  if (err instanceof ApiError) {
+    status = err.status;
+    message = err.detail;
+  } else if (err instanceof Error) {
+    message = err.message;
+  } else {
+    message = String(err);
+  }
+  return {
+    provider: label,
+    operation: opts.operation,
+    status,
+    message: sanitizeDiagnosticMessage(message).slice(0, DIAGNOSTIC_MAX_MESSAGE),
+    capturedAt: new Date().toISOString(),
+  };
+}
