@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/components/dashboard/app-shell";
 
@@ -128,13 +128,13 @@ describe("AppShell sidebar", () => {
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("data-active");
   });
 
-  it("closes the offcanvas sidebar when clicking outside it on desktop", () => {
+  it("keeps the offcanvas sidebar open when clicking outside it on desktop", () => {
     renderShell();
     const sidebar = document.querySelector('[data-slot="sidebar"]');
     expect(sidebar).toHaveAttribute("data-state", "expanded");
 
     fireEvent.click(screen.getByText("body"));
-    expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    expect(sidebar).toHaveAttribute("data-state", "expanded");
   });
 
   it("keeps the sidebar open when clicking inside the sidebar panel", () => {
@@ -143,6 +143,29 @@ describe("AppShell sidebar", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Projects" }));
     expect(sidebar).toHaveAttribute("data-state", "expanded");
+  });
+
+  it("shows a desktop hover-preview when the sidebar is collapsed", () => {
+    renderShell();
+    const sidebar = document.querySelector('[data-slot="sidebar"]');
+    const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
+
+    fireEvent.click(trigger);
+    expect(sidebar).toHaveAttribute("data-state", "collapsed");
+
+    fireEvent.mouseEnter(trigger.parentElement!);
+    const preview = screen.getByRole("navigation", { name: "Sidebar preview" });
+    expect(within(preview).getByRole("link", { name: "Projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
+    expect(within(preview).getByRole("link", { name: "History" })).toHaveAttribute(
+      "href",
+      "/history",
+    );
+
+    fireEvent.mouseLeave(trigger.parentElement!);
+    expect(screen.queryByRole("navigation", { name: "Sidebar preview" })).not.toBeInTheDocument();
   });
 
   it("keeps the user/account section at the bottom", () => {

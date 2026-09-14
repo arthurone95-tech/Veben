@@ -2,11 +2,13 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
+import { cn } from "cn";
 import {
   ActivityIcon,
   BookOpenIcon,
   BoxesIcon,
   CableIcon,
+  ChevronsUpDownIcon,
   FolderIcon,
   HistoryIcon,
   LogOutIcon,
@@ -152,8 +154,11 @@ function WorkspaceSwitcher({
   onChange: (value: string) => void;
 }) {
   const current = workspaces.find((w) => w.id === value) ?? null;
+  // Always pass a concrete string so the Base UI Select never flips between
+  // uncontrolled (undefined) and controlled while workspaces load (docs/14).
+  const selected = current ? current.id : "none";
   return (
-    <Select value={current ? value : undefined} onValueChange={(v) => v && onChange(v)}>
+    <Select value={selected} onValueChange={(v) => v && v !== "none" && onChange(v)}>
       <SelectTrigger className="w-full" aria-label="Switch workspace">
         <SelectValue placeholder="Select workspace">{current?.name}</SelectValue>
       </SelectTrigger>
@@ -178,13 +183,26 @@ function UserMenu({ email }: { email: string }) {
   const initial = (email || "?").charAt(0).toUpperCase();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="w-full justify-start gap-2 px-2" />}>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size="sm" className="w-full justify-start gap-2 px-2" />}
+      >
         <Avatar className="size-7">
           <AvatarFallback className="text-xs">{initial}</AvatarFallback>
         </Avatar>
         <span className="truncate text-sm text-muted-foreground">{email || "Signed in"}</span>
+        <ChevronsUpDownIcon className="ml-auto size-4 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-56">
+      <DropdownMenuContent side="top" align="start" className="w-60">
+        <div className="flex items-center gap-2 px-2 py-1.5">
+          <Avatar className="size-8">
+            <AvatarFallback className="text-xs">{initial}</AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">{email || "Signed in"}</p>
+            <p className="text-xs text-muted-foreground">Veben account</p>
+          </div>
+        </div>
+        <DropdownMenuSeparator />
         <DropdownMenuItem className="cursor-pointer" onClick={() => router.push("/settings")}>
           <UserIcon />
           Account
@@ -217,35 +235,64 @@ function MobileSidebarClose() {
 }
 
 /**
- * Closes the offcanvas sidebar when clicking outside the sidebar panel on
- * desktop. On mobile the Sheet (base-ui Dialog) is dismissed by its own dimmed
- * backdrop, so no extra handling is needed there - and none is wanted, because
- * the Sheet renders in a portal outside the layout wrappers, which would make
- * panel-internal clicks look like outside clicks.
+ * Desktop hover-preview on the hamburger: while the offcanvas sidebar is
+ * collapsed, hovering the trigger shows a transient navigation preview.
+ * Clicking the trigger still opens/pins the real sidebar; on tablet/mobile the
+ * Sheet is closed by its own blurred backdrop or Escape (docs/16 §4).
  */
-function SidebarOutsideClickDismiss() {
-  const { isMobile, open, setOpen } = useSidebar();
-  const openRef = React.useRef(open);
-  openRef.current = open;
+function DesktopNavPreview() {
+  const { isMobile, open } = useSidebar();
+  const pathname = usePathname();
+  const [hovering, setHovering] = React.useState(false);
+  const show = !isMobile && !open && hovering;
 
-  React.useEffect(() => {
-    if (isMobile) return;
-
-    const handleClick = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      const panel = document.querySelector('[data-slot="sidebar-container"]') as HTMLElement | null;
-      const trigger = document.querySelector('[data-sidebar="trigger"]') as HTMLElement | null;
-      const rail = document.querySelector('[data-sidebar="rail"]') as HTMLElement | null;
-      if (!panel || !openRef.current) return;
-      const insidePanel = panel.contains(target) || trigger?.contains(target) || rail?.contains(target);
-      if (!insidePanel) setOpen(false);
-    };
-
-    document.addEventListener("click", handleClick);
-    return () => document.removeEventListener("click", handleClick);
-  }, [isMobile, setOpen]);
-
-  return null;
+  return (
+    <div
+      className="relative"
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+    >
+      <SidebarTrigger />
+      {show ? (
+        <div
+          role="navigation"
+          aria-label="Sidebar preview"
+          className="absolute top-full left-0 z-50 mt-2 w-64 rounded-xl border border-border bg-sidebar p-2 text-sidebar-foreground shadow-lg ring-1 ring-foreground/10"
+        >
+          <div className="flex items-center gap-2 px-2 pt-1 pb-2">
+            <BrandLogo iconClassName="size-5" />
+            <span className="text-xs text-muted-foreground">Hover preview</span>
+          </div>
+          <SidebarSeparator className="mx-0" />
+          <ul className="flex flex-col gap-0.5 py-1">
+            {NAV.map((item) => {
+              const active = isActivePath(pathname, item.href);
+              return (
+                <li key={item.href}>
+                  <a
+                    href={item.href}
+                    className={cn(
+                      "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+                      active
+                        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                        : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                    )}
+                  >
+                    <item.icon />
+                    <span>{item.label}</span>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+          <SidebarSeparator className="mx-0" />
+          <p className="px-2 pt-1.5 text-xs text-muted-foreground">
+            Click the hamburger to pin the sidebar.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function AppShell({
@@ -288,7 +335,6 @@ export function AppShell({
 
   return (
     <SidebarProvider>
-      <SidebarOutsideClickDismiss />
       <Sidebar collapsible="offcanvas">
         <SidebarHeader>
           <div className="flex items-center justify-between px-2 pb-1 pt-1">
@@ -312,9 +358,9 @@ export function AppShell({
               <PlusIcon />
               New workspace
             </Button>
-            <span className="text-xs text-muted-foreground capitalize capitalize-normal">{
-              activeWorkspaceId ? "Switch workspace" : "Create a workspace"
-            }</span>
+            <span className="text-xs text-muted-foreground">
+              {activeWorkspaceId ? "Switch workspace" : "Create a workspace"}
+            </span>
             <CreateWorkspaceDialog
                 open={createOpen}
                 onOpenChange={setCreateOpen}
@@ -336,9 +382,9 @@ export function AppShell({
         </SidebarFooter>
       </Sidebar>
       <SidebarInset>
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-4">
-          <SidebarTrigger />
-          <form className="flex-1" action="/projects" method="get">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-4">
+          <DesktopNavPreview />
+          <form className="min-w-0 flex-1" action="/projects" method="get">
             <div className="relative max-w-sm">
               <SearchIcon className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -347,6 +393,9 @@ export function AppShell({
                 aria-label="Search projects"
                 className="pl-8"
               />
+              {activeWorkspaceId ? (
+                <input type="hidden" name="ws" value={activeWorkspaceId} />
+              ) : null}
             </div>
           </form>
           <Button
