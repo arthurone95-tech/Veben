@@ -1,8 +1,15 @@
+"use client";
+
 import { FileTextIcon, SearchCheckIcon, ShieldAlertIcon } from "lucide-react";
 import type { FoundationViolationView } from "@/lib/actions/sync";
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 /** Drift: open Foundation breaches, above the hero grid (docs/16 §5). */
 export function FoundationAlertsCard({
@@ -29,11 +36,27 @@ export function FoundationAlertsCard({
             <li key={v.id} className="flex items-start gap-3 py-2.5">
               <span className="mt-1.5 size-2 shrink-0 rounded-full bg-destructive" aria-hidden />
               <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="truncate text-sm font-medium">{v.rule}</p>
-                <p className="truncate font-mono text-xs text-muted-foreground">
-                  {v.commitSha.slice(0, 7)}
-                  {v.commitMessage ? ` — ${v.commitMessage}` : ""}
-                </p>
+                <Tooltip>
+                  <TooltipTrigger render={<p className="truncate text-sm font-medium">{v.rule}</p>} />
+                  <TooltipContent side="top" align="start" className="max-w-sm">
+                    {v.rule}
+                  </TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <p className="truncate font-mono text-xs text-muted-foreground">
+                        {v.commitSha.slice(0, 7)}
+                        {v.commitMessage ? ` — ${v.commitMessage}` : ""}
+                      </p>
+                    }
+                  />
+                  <TooltipContent side="top" align="start" className="max-w-sm">
+                    {v.commitMessage
+                      ? `${v.commitSha.slice(0, 7)} — ${v.commitMessage}`
+                      : v.commitSha.slice(0, 7)}
+                  </TooltipContent>
+                </Tooltip>
                 {v.matchKind === "path" ? (
                   <p className="flex items-center gap-1 truncate font-mono text-xs text-destructive/80">
                     <FileTextIcon className="size-3 shrink-0" />

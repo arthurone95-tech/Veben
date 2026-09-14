@@ -15,7 +15,7 @@ import {
   AreaChart,
   CartesianGrid,
   ResponsiveContainer,
-  Tooltip,
+  Tooltip as ChartTooltip,
   XAxis,
   YAxis,
 } from "recharts";
@@ -33,6 +33,11 @@ import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { FoundationAlertsCard } from "@/components/drift/foundation-alerts-card";
 import { SuggestRevision } from "@/components/drift/suggest-revision";
 import { cn } from "cn";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 export function DriftDashboard({
   projects,
@@ -239,7 +244,7 @@ export function DriftDashboard({
                       stroke="var(--muted-foreground)"
                       width={36}
                     />
-                    <Tooltip
+                    <ChartTooltip
                       contentStyle={{
                         background: "var(--popover)",
                         border: "1px solid var(--border)",
@@ -331,7 +336,14 @@ function CommitList({
             <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">
               {c.sha.slice(0, 7)}
             </span>
-            <span className="min-w-0 flex-1 truncate text-sm">{c.message}</span>
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="min-w-0 flex-1 truncate text-sm">{c.message}</span>}
+              />
+              <TooltipContent side="top" align="start" className="max-w-sm">
+                {c.message}
+              </TooltipContent>
+            </Tooltip>
             <span className="shrink-0 text-xs text-muted-foreground">{c.author}</span>
             {inspectable ? (
               <span className="shrink-0">
