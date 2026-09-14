@@ -4,6 +4,8 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
   GitCommitIcon,
   HistoryIcon,
   Loader2Icon,
@@ -53,6 +55,14 @@ export function HistoryPage({
   const [filter, setFilter] = React.useState<HistoryFilter>("all");
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [showScrollTop, setShowScrollTop] = React.useState(false);
+
+  React.useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 320);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   const handleRefetch = async () => {
     if (!projectId) return;
@@ -128,8 +138,9 @@ export function HistoryPage({
           <h1 className="font-sans text-2xl font-semibold tracking-tight">History</h1>
           <DropdownMenu>
             <DropdownMenuTrigger
+              aria-label="Filter history"
               className={cn(
-                "border border-input bg-background px-3 py-2 text-sm rounded-md",
+                "flex items-center gap-2 border border-input bg-background px-3 py-2 text-sm rounded-md",
                 filter === "all" && "bg-muted"
               )}
             >
@@ -144,6 +155,7 @@ export function HistoryPage({
                   {filter === "commit" && "Commits"}
                 </span>
               )}
+              <ChevronDownIcon className="size-4 text-muted-foreground" />
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right">
               <DropdownMenuItem
@@ -243,6 +255,17 @@ export function HistoryPage({
           {loading ? "Refreshing..." : "Refresh"}
         </Button>
       </div>
+
+      {showScrollTop ? (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          aria-label="Scroll to top"
+          className="fixed right-5 bottom-5 z-40 inline-flex size-10 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-md transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowUpIcon className="size-4" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -304,28 +327,25 @@ function HistoryEventCard({
   const { label, icon, color } = getTypeInfo(event.type);
 
   return (
-    <div className="border border-border bg-background p-4 rounded-lg">
-      <div className="flex items-start space-x-3">
+    <div className="border border-border bg-background p-3 rounded-lg">
+      <div className="flex items-start gap-3">
         <div className="flex-shrink-0">
-          <div className={cn(color, "h-8 w-8 flex items-center justify-center rounded-full shrink-0")}>
-            {/* Fix: Use React.createElement to properly create the icon component */}
-            {React.createElement(icon)}
+          <div className={cn(color, "h-7 w-7 flex items-center justify-center rounded-full shrink-0")}>
+            {React.createElement(icon, { className: "size-3.5" })}
           </div>
         </div>
-        <div className="flex-1 space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="font-sans text-lg font-semibold">{label}</h2>
-            <time className="text-xs text-muted-foreground">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-sans text-base font-semibold">{label}</h2>
+            <time className="shrink-0 text-xs text-muted-foreground">
               {new Date(event.timestamp).toLocaleString()}
             </time>
           </div>
-          <p className="text-sm">{event.title}</p>
+          <p className="truncate text-sm">{event.title}</p>
           {event.description && (
-            <p className="text-xs text-muted-foreground truncate max-w-[200px]">
-              {event.description}
-            </p>
+            <p className="truncate text-xs text-muted-foreground">{event.description}</p>
           )}
-          <div className="flex items-center space-x-2 text-xs">
+          <div className="flex items-center gap-1 text-xs">
             {event.type === "inspection" && event.inspectionData && (
               <Button
                 variant="ghost"
