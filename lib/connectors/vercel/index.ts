@@ -1,4 +1,5 @@
 import { apiGet } from "../http";
+import { ApiError } from "../errors";
 import type { FetchParams, NormalizedShape, RawData } from "../types";
 import { NormalizedDeploymentSchema, NormalizedShapeSchema } from "../schemas";
 
@@ -20,20 +21,62 @@ interface RawDeployment {
   meta?: { githubCommitSha?: string; gitCommitSha?: string } | null;
 }
 
+interface VercelTeam {
+  id: string;
+  slug: string;
+  name: string;
+}
+
 async function vercelGet<T>(path: string, token: string, query?: Record<string, string | number | undefined>): Promise<T> {
   return apiGet<T>(VERCEL_API, path, token, query);
 }
 
+/**
+ * Full-account (+ team-scoped/project-scoped) handling: `/v2/user` and
+ * `/v2/teams` are user/account-level endpoints and may be denied with
+ * 401/403/404 for team- or project-scoped tokens. Those are tolerated as
+ * display-only; verification falls back to `GET /v9/projects` (Vercel infers
+ * the token's team when `teamId`/`slug` are omitted). Genuine invalid tokens
+ * still fail because the projects endpoint rejects them too.
+ */
+async function vercelGetOptional<T>(path: string, token: string): Promise<T | null> {
+  try {
+    return await vercelGet<T>(path, token);
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) return null;
+    throw err;
+  }
+}
+
 /** Verify a token and list the user + teams it can access (used by Connections). */
 export async function verifyVercelToken(token: string) {
-  const [user, teams] = await Promise.all([
-    vercelGet<{ user?: { username?: string; name?: string } }>("/v2/user", token),
-    vercelGet<{ teams?: { id: string; slug: string; name: string }[] }>("/v2/teams", token),
+  const [user, teamsRes] = await Promise.all([
+    vercelGetOptional<{ user?: { username?: string; name?: string } }>("/v2/user", token),
+    vercelGetOptional<{ teams?: VercelTeam[] }>("/v2/teams", token),
   ]);
+
+  // Full-account token: /v2/teams is reachable and lists the account's teams.
+  if (teamsRes !== null) {
+    const teamList = (teamsRes.teams ?? []).map((t) => ({ id: t.id, slug: t.slug, name: t.name }));
+    return {
+      login: user?.user?.username ?? user?.user?.name ?? teamList[0]?.slug ?? teamList[0]?.name ?? "Vercel user",
+      avatarUrl: null,
+      teams: teamList,
+    };
+  }
+
+  // Team- or project-scoped token: both user-level endpoints were denied.
+  // Validate through the projects list (no teamId/slug - Vercel infers the
+  // token's team) and derive the owning team from the response.
+  const res = await vercelGet<{ projects?: { accountId?: string; accountName?: string }[] }>("/v9/projects", token, { limit: 100 });
+  const first = (res.projects ?? [])[0];
+  const derivedTeam: VercelTeam | undefined = first?.accountId
+    ? { id: first.accountId, slug: first.accountName ?? first.accountId, name: first.accountName ?? first.accountId }
+    : undefined;
   return {
-    login: user.user?.username ?? user.user?.name ?? "vercel",
+    login: user?.user?.username ?? user?.user?.name ?? derivedTeam?.name ?? "Vercel user",
     avatarUrl: null,
-    teams: (teams.teams ?? []).map((t) => ({ id: t.id, slug: t.slug, name: t.name })),
+    teams: derivedTeam ? [derivedTeam] : [],
   };
 }
 

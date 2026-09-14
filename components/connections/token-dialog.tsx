@@ -108,7 +108,10 @@ export function TokenConnectDialog({
     if (result.ok) {
       setLogin(result.login);
       setTargets(
-        (result.teams ?? result.orgs ?? []).map((t) => ({ id: t.slug, label: t.name ?? t.slug })),
+        (result.teams ?? result.orgs ?? []).map((t) => {
+          const targetId = isVercel ? ("id" in t && typeof t.id === "string" && t.id ? t.id : t.slug) : t.slug;
+          return { id: targetId, label: t.name ?? t.slug };
+        }),
       );
       setStep("scope");
     } else {
