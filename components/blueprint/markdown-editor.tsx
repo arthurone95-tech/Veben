@@ -17,7 +17,22 @@
  */
 
 import * as React from "react";
+import { Maximize2Icon } from "lucide-react";
 import { cn } from "cn";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  useAutoHideScrollbar,
+  scrollbarThumbClass,
+  scrollbarThumbStyle,
+} from "@/hooks/use-auto-hide-scrollbar";
 
 export type RichTextCommand = "bold" | "italic" | "heading1" | "heading2" | "list";
 
@@ -158,6 +173,94 @@ type MarkdownEditorComponent = React.ForwardRefExoticComponent<
   MarkdownEditorProps & React.RefAttributes<MarkdownEditorHandle>
 >;
 
+interface EditableSurfaceHandle {
+  getEl: () => HTMLDivElement | null;
+  /** Lets an external mutation (toolbar formatting) tell this surface "the DOM
+   *  already reflects this markdown", so the sync effect below doesn't turn
+   *  right around and re-stamp innerHTML from it (which would drop the native
+   *  undo entry the mutation just created — docs/14 §31). */
+  markSynced: (next: string) => void;
+}
+
+/**
+ * One contentEditable surface: renders `value` once on mount, then leaves the
+ * DOM as the source of truth while the user types (only re-synced when an
+ * *external* value shows up). Also owns the "only show a scrollbar while
+ * actively scrolling" behavior. Mounted twice — once inline, once (larger)
+ * inside the expand dialog — each instance getting its own fresh refs/state.
+ */
+const EditableSurface = React.forwardRef<
+  EditableSurfaceHandle,
+  {
+    value: string;
+    onChange: (next: string) => void;
+    syncRequest?: number;
+    placeholder: string;
+    className?: string;
+    testId: string;
+  }
+>(function EditableSurface(
+  { value, onChange, syncRequest, placeholder, className, testId },
+  forwardedRef,
+) {
+  const elRef = React.useRef<HTMLDivElement>(null);
+  const lastSynced = React.useRef<string | null>(null);
+  const initialHtml = React.useRef(markdownToRichHtml(value)).current;
+  const pendingRef = React.useRef<number | null>(null);
+  const { scrolling, onScroll } = useAutoHideScrollbar();
+
+  React.useImperativeHandle(forwardedRef, () => ({
+    getEl: () => elRef.current,
+    markSynced: (next: string) => {
+      lastSynced.current = next;
+    },
+  }));
+
+  React.useEffect(() => {
+    const el = elRef.current;
+    if (!el || value === lastSynced.current) return;
+    el.innerHTML = markdownToRichHtml(value);
+    lastSynced.current = value;
+  }, [value, syncRequest]);
+
+  React.useEffect(
+    () => () => {
+      if (pendingRef.current != null) cancelAnimationFrame(pendingRef.current);
+    },
+    [],
+  );
+
+  return (
+    <div
+      ref={elRef}
+      contentEditable
+      suppressContentEditableWarning
+      data-testid={testId}
+      data-placeholder={placeholder}
+      onInput={() => {
+        const el = elRef.current;
+        if (!el) return;
+        if (pendingRef.current != null) cancelAnimationFrame(pendingRef.current);
+        pendingRef.current = requestAnimationFrame(() => {
+          pendingRef.current = null;
+          const md = serializeRichToMarkdown(el);
+          lastSynced.current = md;
+          onChange(md);
+        });
+      }}
+      onScroll={onScroll}
+      className={cn(
+        "markdown-body overflow-y-auto rounded-lg border border-border bg-background/50 px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]",
+        scrollbarThumbClass(scrolling),
+        className,
+      )}
+      style={scrollbarThumbStyle(scrolling)}
+      dangerouslySetInnerHTML={{ __html: initialHtml }}
+    />
+  );
+});
+
 const MarkdownEditorBase: MarkdownEditorComponent = React.forwardRef<
   MarkdownEditorHandle,
   MarkdownEditorProps
@@ -165,37 +268,13 @@ const MarkdownEditorBase: MarkdownEditorComponent = React.forwardRef<
     { value, onChange, className, placeholder = "Write the True North as plain text or Markdown…", syncRequest },
     ref,
   ) {
-    const editorRef = React.useRef<HTMLDivElement>(null);
-    const lastSynced = React.useRef<string | null>(null);
-    // The visible HTML is rendered once on mount only; afterwards the DOM itself
-    // is the editor state. Later external value changes are applied imperatively
-    // so user typing never triggers a re-render that clobbers the native undo
-    // stack or the caret.
-    const initialHtml = React.useRef(markdownToRichHtml(value)).current;
-    const pendingRef = React.useRef<number | null>(null);
-
-    React.useEffect(() => {
-      const el = editorRef.current;
-      if (!el || value === lastSynced.current) return;
-      el.innerHTML = markdownToRichHtml(value);
-      lastSynced.current = value;
-    }, [value, syncRequest]);
-
-    // Propagating onChange synchronously during an input (including historyUndo/
-    // redo inputs) makes React flush mid-edit. Deferring the flush to the next
-    // animation frame lets the browser settle the editing stack first; the memo
-    // comparison above then prevents the host from re-rendering mid-session, so
-    // Ctrl+Z/Y keep working (docs/14 §31).
-    React.useEffect(
-      () => () => {
-        if (pendingRef.current != null) cancelAnimationFrame(pendingRef.current);
-      },
-      [],
-    );
+    const compactRef = React.useRef<EditableSurfaceHandle>(null);
+    const [expanded, setExpanded] = React.useState(false);
 
     const format = React.useCallback(
       (command: RichTextCommand) => {
-        const el = editorRef.current;
+        const surface = compactRef.current;
+        const el = surface?.getEl();
         if (!el) return;
         el.focus();
         switch (command) {
@@ -216,7 +295,7 @@ const MarkdownEditorBase: MarkdownEditorComponent = React.forwardRef<
             break;
         }
         const md = serializeRichToMarkdown(el);
-        lastSynced.current = md;
+        surface?.markSynced(md);
         onChange(md);
       },
       [onChange],
@@ -225,30 +304,53 @@ const MarkdownEditorBase: MarkdownEditorComponent = React.forwardRef<
     React.useImperativeHandle(ref, () => ({ format }));
 
     return (
-      <div
-        ref={editorRef}
-        contentEditable
-        suppressContentEditableWarning
-        data-testid="blueprint-editor"
-        data-placeholder={placeholder}
-        onInput={() => {
-          const el = editorRef.current;
-          if (!el) return;
-          if (pendingRef.current != null) cancelAnimationFrame(pendingRef.current);
-          pendingRef.current = requestAnimationFrame(() => {
-            pendingRef.current = null;
-            const md = serializeRichToMarkdown(el);
-            lastSynced.current = md;
-            onChange(md);
-          });
-        }}
-        className={cn(
-          "markdown-body min-h-72 overflow-y-auto rounded-lg border border-border bg-background/50 px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          "empty:before:text-muted-foreground empty:before:content-[attr(data-placeholder)]",
-          className,
-        )}
-        dangerouslySetInnerHTML={{ __html: initialHtml }}
-      />
+      <>
+        <div className="relative">
+          <EditableSurface
+            ref={compactRef}
+            value={value}
+            onChange={onChange}
+            syncRequest={syncRequest}
+            placeholder={placeholder}
+            testId="blueprint-editor"
+            className={cn("h-72 pr-8", className)}
+          />
+          <button
+            type="button"
+            onClick={() => setExpanded(true)}
+            title="Expand editor"
+            aria-label="Expand editor"
+            className="absolute bottom-2 right-2 inline-flex size-6 items-center justify-center rounded-md border border-border bg-background/80 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-background hover:text-foreground"
+          >
+            <Maximize2Icon className="size-3.5" />
+          </button>
+        </div>
+
+        <Dialog open={expanded} onOpenChange={setExpanded}>
+          <DialogContent className="flex h-[85vh] max-w-3xl flex-col gap-3">
+            <DialogHeader>
+              <DialogTitle>Blueprint editor</DialogTitle>
+              <DialogDescription>
+                A larger view for reading, writing, or pasting a long Blueprint. Closing returns you
+                to the page — nothing extra to save, it&apos;s the same editor.
+              </DialogDescription>
+            </DialogHeader>
+            {expanded && (
+              <EditableSurface
+                value={value}
+                onChange={onChange}
+                syncRequest={syncRequest}
+                placeholder={placeholder}
+                testId="blueprint-editor-expanded"
+                className="flex-1"
+              />
+            )}
+            <DialogFooter>
+              <Button onClick={() => setExpanded(false)}>Done</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
     );
   });
 

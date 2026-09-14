@@ -17,6 +17,7 @@ import {
   FileTextIcon,
   EyeIcon,
   PenLineIcon,
+  Maximize2Icon,
 } from "lucide-react";
 import { cn } from "cn";
 import {
@@ -57,6 +58,11 @@ import {
   type MarkdownEditorHandle,
   type RichTextCommand,
 } from "@/components/blueprint/markdown-editor";
+import {
+  useAutoHideScrollbar,
+  scrollbarThumbClass,
+  scrollbarThumbStyle,
+} from "@/hooks/use-auto-hide-scrollbar";
 
 const TOOLBAR: {
   label: string;
@@ -120,6 +126,9 @@ export function BlueprintPage({
   const [syncRequest, setSyncRequest] = React.useState(0);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const editorRef = React.useRef<MarkdownEditorHandle>(null);
+  const [rawExpanded, setRawExpanded] = React.useState(false);
+  const rawScrollbar = useAutoHideScrollbar();
+  const rawExpandedScrollbar = useAutoHideScrollbar();
   // Guards the staged-suggestion apply against StrictMode's effect double-run:
   // without it the "reset editor" effect below reruns after the staged content
   // is consumed and overwrites the editor back to the current Blueprint
@@ -376,13 +385,29 @@ export function BlueprintPage({
                 syncRequest={syncRequest}
               />
             ) : mode === "raw" ? (
-              <Textarea
-                ref={textareaRef}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Write the True North as plain text or Markdown…"
-                className="min-h-72 font-mono text-sm"
-              />
+              <div className="relative">
+                <Textarea
+                  ref={textareaRef}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  onScroll={rawScrollbar.onScroll}
+                  placeholder="Write the True North as plain text or Markdown…"
+                  className={cn(
+                    "h-72 resize-none pr-8 font-mono text-sm",
+                    scrollbarThumbClass(rawScrollbar.scrolling),
+                  )}
+                  style={scrollbarThumbStyle(rawScrollbar.scrolling)}
+                />
+                <button
+                  type="button"
+                  onClick={() => setRawExpanded(true)}
+                  title="Expand editor"
+                  aria-label="Expand editor"
+                  className="absolute bottom-2 right-2 inline-flex size-6 items-center justify-center rounded-md border border-border bg-background/80 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-background hover:text-foreground"
+                >
+                  <Maximize2Icon className="size-3.5" />
+                </button>
+              </div>
             ) : (
               <div className="markdown-body rounded-lg border border-border bg-background/50 px-4 py-3">
                 <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
@@ -495,6 +520,35 @@ export function BlueprintPage({
           </DialogContent>
         </Dialog>
       )}
+
+      <Dialog open={rawExpanded} onOpenChange={setRawExpanded}>
+        <DialogContent className="flex h-[85vh] max-w-3xl flex-col gap-3">
+          <DialogHeader>
+            <DialogTitle>Blueprint editor</DialogTitle>
+            <DialogDescription>
+              A larger view for reading, writing, or pasting a long Blueprint. Closing returns you to
+              the page — nothing extra to save, it&apos;s the same editor.
+            </DialogDescription>
+          </DialogHeader>
+          {rawExpanded && (
+            <Textarea
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              onScroll={rawExpandedScrollbar.onScroll}
+              placeholder="Write the True North as plain text or Markdown…"
+              className={cn(
+                "flex-1 resize-none font-mono text-sm",
+                scrollbarThumbClass(rawExpandedScrollbar.scrolling),
+              )}
+              style={scrollbarThumbStyle(rawExpandedScrollbar.scrolling)}
+              autoFocus
+            />
+          )}
+          <DialogFooter>
+            <Button onClick={() => setRawExpanded(false)}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <FoundationRulesCard projectId={pid} />
     </div>
