@@ -10,6 +10,13 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 
+const PROJECT_COOKIE = "veben-project";
+const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+
+function writeProjectCookie(projectId: string) {
+  document.cookie = `${PROJECT_COOKIE}=${encodeURIComponent(projectId)}; path=/; max-age=${COOKIE_MAX_AGE}; samesite=lax`;
+}
+
 /** Project selector used by Blueprint / Drift / As-Built / History pages (scope = selected workspace). */
 export function ProjectPicker({
   projects,
@@ -18,7 +25,7 @@ export function ProjectPicker({
 }: {
   projects: { id: string; name: string }[];
   value: string | null;
-  basePath: "/blueprint" | "/drift" | "/as-built" | "/history";
+  basePath: string;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -32,6 +39,7 @@ export function ProjectPicker({
         value={current?.id ?? ""}
         onValueChange={(id) => {
           if (!id) return;
+          writeProjectCookie(id);
           const params = new URLSearchParams(searchParams.toString());
           params.set("project", id);
           router.push(`${basePath}?${params.toString()}`);

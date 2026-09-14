@@ -4,11 +4,19 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 
 const PROJECT_KEY = "veben-project";
+const PROJECT_COOKIE = "veben-project";
+const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+
+function writeProjectCookie(projectId: string) {
+  document.cookie = `${PROJECT_COOKIE}=${encodeURIComponent(projectId)}; path=/; max-age=${COOKIE_MAX_AGE}; samesite=lax`;
+}
 
 /**
  * Remembers the last selected project and restores it on Blueprint / Drift / As-Built / History.
  * The URL keeps acting as the source of truth; persistence only fills in the
- * gap when no `project` search param is present.
+ * gap when no `project` search param is present. The id is mirrored into a
+ * cookie so, on the next visit, the server route can preload the project
+ * before first paint (docs/14 — no picker flash).
  */
 export function usePersistedProject({
   projects,
@@ -17,13 +25,14 @@ export function usePersistedProject({
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
-  basePath: "/blueprint" | "/drift" | "/as-built" | "/history";
+  basePath: string;
 }) {
   const router = useRouter();
 
   React.useEffect(() => {
     if (projectId) {
       window.localStorage.setItem(PROJECT_KEY, projectId);
+      writeProjectCookie(projectId);
       return;
     }
 
