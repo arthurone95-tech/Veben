@@ -4,6 +4,8 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   GitCommitIcon,
   RefreshCwIcon,
   Loader2Icon,
@@ -56,6 +58,27 @@ export function DriftDashboard({
   usePersistedProject({ projects, projectId, basePath: "/drift" });
   const [syncing, setSyncing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
+
+  // Page-level scroll shortcuts for the long commit list (docs/14): an arrow
+  // appears only while the user is scrolling in that direction, and clears at
+  // the very top / bottom so it never lingers when it cannot help further.
+  const [scrollHint, setScrollHint] = React.useState<"up" | "down" | null>(null);
+  const lastYRef = React.useRef(0);
+  React.useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY;
+      const maxY = document.documentElement.scrollHeight - window.innerHeight;
+      if (y <= 0 || y >= maxY - 1) {
+        setScrollHint(null);
+      } else if (y !== lastYRef.current) {
+        setScrollHint(y > lastYRef.current ? "down" : "up");
+      }
+      lastYRef.current = y;
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   async function handleSync() {
     if (!projectId) return;
@@ -281,6 +304,28 @@ export function DriftDashboard({
           )}
         </CardContent>
       </Card>
+
+      {scrollHint === "up" ? (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          aria-label="Scroll to top"
+          className="fixed right-5 bottom-5 z-40 inline-flex size-10 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-md transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowUpIcon className="size-4" />
+        </button>
+      ) : scrollHint === "down" ? (
+        <button
+          type="button"
+          onClick={() =>
+            window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" })
+          }
+          aria-label="Scroll to bottom"
+          className="fixed right-5 bottom-5 z-40 inline-flex size-10 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-md transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowDownIcon className="size-4" />
+        </button>
+      ) : null}
     </div>
   );
 }
