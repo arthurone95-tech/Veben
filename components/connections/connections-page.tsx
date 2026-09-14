@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CableIcon, PlugIcon, TriangleAlertIcon, Loader2Icon, BoxesIcon, BugIcon } from "lucide-react";
+import { CableIcon, PlugIcon, TriangleAlertIcon, Loader2Icon } from "lucide-react";
 import { revokeProviderAction, type ProviderStatus } from "@/lib/actions/connections";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { GitHubMark } from "@/components/shared/github-mark";
+import { VercelMark } from "@/components/shared/vercel-mark";
+import { SentryMark } from "@/components/shared/sentry-mark";
 import { EmptyState } from "@/components/shared/empty-state";
 import { WorkspaceSwitcherInline } from "@/components/projects/workspace-switcher-inline";
 import {
@@ -120,7 +122,7 @@ export function ConnectionsPage({
 
       <div className="grid gap-4 md:grid-cols-2">
         <TokenProviderCard
-          icon={<BoxesIcon className="size-5" />}
+          icon={<VercelMark className="size-5" />}
           title="Vercel"
           description="Deployment snapshots for As-Built."
           status={vercel}
@@ -130,7 +132,7 @@ export function ConnectionsPage({
           onWebhooks={() => setWebhooksFor("vercel")}
         />
         <TokenProviderCard
-          icon={<BugIcon className="size-5" />}
+          icon={<SentryMark className="size-5" />}
           title="Sentry"
           description="Runtime error telemetry for Inspect."
           status={sentry}
