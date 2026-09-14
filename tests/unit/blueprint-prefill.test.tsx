@@ -78,3 +78,90 @@ describe("BlueprintPage staged-suggestion prefill (docs/16 §3.4)", () => {
     expect(window.sessionStorage.getItem("veben:bprevision:other")).not.toBeNull();
   });
 });
+
+describe("BlueprintPage draft persistence (dedicated/expanded editor round-trip)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.sessionStorage.clear();
+  });
+
+  const draftBlueprint = {
+    version: 1,
+    content: "Server True North v1",
+    isLocked: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  it("restores an in-progress draft when its version matches the current Blueprint", async () => {
+    window.sessionStorage.setItem(
+      "veben:bpdraft:p1",
+      JSON.stringify({ version: 1, content: "Draft written on the expanded editor" }),
+    );
+    render(
+      <StrictMode>
+        <BlueprintPage
+          projects={[]}
+          projectId="p1"
+          blueprint={draftBlueprint}
+          revisions={[]}
+          hasWorkspace
+        />
+      </StrictMode>,
+    );
+
+    const editor = (await screen.findByTestId("blueprint-editor")) as HTMLElement;
+    expect(editor.textContent).toContain("Draft written on the expanded editor");
+    expect(editor.textContent).not.toContain("Server True North v1");
+  });
+
+  it("discards a stale draft whose version no longer matches the current Blueprint", async () => {
+    window.sessionStorage.setItem(
+      "veben:bpdraft:p1",
+      JSON.stringify({ version: 1, content: "Stale draft" }),
+    );
+    const newer = { ...draftBlueprint, version: 2, content: "Server True North v2" };
+    render(
+      <StrictMode>
+        <BlueprintPage projects={[]} projectId="p1" blueprint={newer} revisions={[]} hasWorkspace />
+      </StrictMode>,
+    );
+
+    const editor = (await screen.findByTestId("blueprint-editor")) as HTMLElement;
+    expect(editor.textContent).toContain("Server True North v2");
+    expect(editor.textContent).not.toContain("Stale draft");
+    await waitFor(() => expect(window.sessionStorage.getItem("veben:bpdraft:p1")).toBeNull());
+  });
+
+  it("writes edits to the draft so navigating away does not lose them", async () => {
+    let rafCb: FrameRequestCallback | undefined;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCb = cb;
+      return 7;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    render(
+      <StrictMode>
+        <BlueprintPage
+          projects={[]}
+          projectId="p1"
+          blueprint={draftBlueprint}
+          revisions={[]}
+          hasWorkspace
+        />
+      </StrictMode>,
+    );
+
+    const editor = (await screen.findByTestId("blueprint-editor")) as HTMLElement;
+    editor.textContent = "Work in progress";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    rafCb?.(0);
+
+    await waitFor(() => {
+      const draft = JSON.parse(window.sessionStorage.getItem("veben:bpdraft:p1") ?? "{}") as {
+        version?: number;
+        content?: string;
+      };
+      expect(draft).toMatchObject({ version: 1, content: "Work in progress" });
+    });
+  });
+});

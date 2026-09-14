@@ -17,7 +17,6 @@ import {
   FileTextIcon,
   EyeIcon,
   PenLineIcon,
-  Maximize2Icon,
 } from "lucide-react";
 import { cn } from "cn";
 import {
@@ -40,19 +39,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
+import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { FoundationRulesCard } from "@/components/blueprint/foundation-rules-card";
+import { RevisionLogCard } from "@/components/blueprint/revision-log-card";
 import {
   MarkdownEditor,
   type MarkdownEditorHandle,
@@ -68,19 +61,16 @@ const TOOLBAR: {
   label: string;
   icon: typeof BoldIcon;
   command: RichTextCommand;
-  wrap: (s: string) => string;
-  block: boolean;
 }[] = [
-  { label: "Bold", icon: BoldIcon, command: "bold", wrap: (s: string) => `**${s}**`, block: false },
-  { label: "Italic", icon: ItalicIcon, command: "italic", wrap: (s: string) => `_${s}_`, block: false },
-  { label: "H1", icon: Heading1Icon, command: "heading1", wrap: (s: string) => `\n# ${s}\n`, block: true },
-  { label: "H2", icon: Heading2Icon, command: "heading2", wrap: (s: string) => `\n## ${s}\n`, block: true },
-  { label: "List", icon: ListIcon, command: "list", wrap: (s: string) => `\n- ${s}\n`, block: true },
+  { label: "Bold", icon: BoldIcon, command: "bold" },
+  { label: "Italic", icon: ItalicIcon, command: "italic" },
+  { label: "H1", icon: Heading1Icon, command: "heading1" },
+  { label: "H2", icon: Heading2Icon, command: "heading2" },
+  { label: "List", icon: ListIcon, command: "list" },
 ];
 
 const VIEWS = [
   { id: "visual", label: "Visual", icon: PenLineIcon },
-  { id: "raw", label: "Raw", icon: FileTextIcon },
   { id: "preview", label: "Preview", icon: EyeIcon },
 ] as const;
 
@@ -88,21 +78,64 @@ type ViewMode = (typeof VIEWS)[number]["id"];
 
 const STAGING_KEY = (projectId: string) => `veben:bprevision:${projectId}`;
 
+const DRAFT_KEY = (projectId: string) => `veben:bpdraft:${projectId}`;
+const DRAFT_VERSION_NONE = -1;
+
+type EditorDraft = { version: number; content: string };
+
+function readDraft(projectId: string): EditorDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(DRAFT_KEY(projectId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { version?: unknown; content?: unknown };
+    if (typeof parsed.version === "number" && typeof parsed.content === "string") {
+      return { version: parsed.version, content: parsed.content };
+    }
+  } catch {
+    // A corrupt draft is simply ignored and falls back to the server content.
+  }
+  return null;
+}
+
+function saveDraft(projectId: string, version: number, content: string) {
+  try {
+    window.sessionStorage.setItem(DRAFT_KEY(projectId), JSON.stringify({ version, content }));
+  } catch {
+    // Session storage can be unavailable (private mode); editing still works.
+  }
+}
+
+function clearDraft(projectId: string) {
+  try {
+    window.sessionStorage.removeItem(DRAFT_KEY(projectId));
+  } catch {
+    // noop
+  }
+}
+
 export function BlueprintPage({
   projects,
   projectId,
   blueprint: serverBlueprint,
   revisions: serverRevisions,
   hasWorkspace,
+  workspaceId = null,
+  expanded = false,
+  persistBasePath = "/blueprint",
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
   blueprint: BlueprintView | null;
   revisions: BlueprintRevision[];
   hasWorkspace: boolean;
+  workspaceId?: string | null;
+  /** Dedicated /blueprint/editor page: full-height working surface + breadcrumb. */
+  expanded?: boolean;
+  /** Base path used for project persistence / picker on the current page. */
+  persistBasePath?: string;
 }) {
   const router = useRouter();
-  usePersistedProject({ projects, projectId, basePath: "/blueprint" });
+  usePersistedProject({ projects, projectId, basePath: persistBasePath });
   // Server data is mirrored into local state so mutations reflect immediately
   // instead of waiting on a router refresh / remount (fixes stale header,
   // badge, editor mode and Revision Log after lock / unlock / revision).
@@ -124,24 +157,32 @@ export function BlueprintPage({
   // (e.g. a staged revision). Editing never triggers it: re-rendering the
   // editor host mid-session drops Chrome's native redo entry (docs/14 §31).
   const [syncRequest, setSyncRequest] = React.useState(0);
-  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const editorRef = React.useRef<MarkdownEditorHandle>(null);
-  const [rawExpanded, setRawExpanded] = React.useState(false);
-  const rawScrollbar = useAutoHideScrollbar();
-  const rawExpandedScrollbar = useAutoHideScrollbar();
+  const previewScrollbar = useAutoHideScrollbar();
   // Guards the staged-suggestion apply against StrictMode's effect double-run:
   // without it the "reset editor" effect below reruns after the staged content
   // is consumed and overwrites the editor back to the current Blueprint
   // (docs/14 §31).
   const stagedKeyRef = React.useRef<string | null>(null);
 
+  const serverVersion = blueprint?.version ?? DRAFT_VERSION_NONE;
   React.useEffect(() => {
     if (projectId && stagedKeyRef.current === STAGING_KEY(projectId)) return;
-    setContent(blueprint?.content ?? "");
+    // Restore an in-progress draft for this exact Blueprint version when the
+    // user moves between the Blueprint page and the dedicated editor page; a
+    // draft whose version no longer matches (e.g. after a lock elsewhere) is
+    // discarded so stale edits never mask the current True North.
+    let initial = blueprint?.content ?? "";
+    if (projectId) {
+      const draft = readDraft(projectId);
+      if (draft && draft.version === serverVersion) initial = draft.content;
+      if (draft && draft.version !== serverVersion) clearDraft(projectId);
+    }
+    setContent(initial);
     setEditing(!blueprint?.isLocked);
     setSyncRequest((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blueprint?.version, blueprint?.isLocked, projectId]);
+  }, [blueprint?.version, blueprint?.isLocked, projectId, serverVersion]);
 
   // Apply a staged revision suggestion (docs/16 §3.4) exactly once. The stage
   // is read-once: it is removed here so a later visit never reapplies it.
@@ -157,6 +198,9 @@ export function BlueprintPage({
         window.sessionStorage.removeItem(key);
         stagedKeyRef.current = key;
         setContent(staged.content);
+        // Keep an in-progress staged revision safe if the user hops to the
+        // dedicated editor page before locking.
+        saveDraft(projectId, serverVersion, staged.content);
         setReason(reason);
         setEditing(true);
         setSuggested({ content: staged.content, reason });
@@ -172,7 +216,7 @@ export function BlueprintPage({
     } catch {
       // Malformed or unreadable staged data is simply ignored.
     }
-  }, [projectId]);
+  }, [projectId, serverVersion]);
 
   if (!hasWorkspace) {
     return (
@@ -186,8 +230,10 @@ export function BlueprintPage({
   if (!projectId) {
     return (
       <div className="space-y-6">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">Current Blueprint</h1>
-        <ProjectPicker projects={projects} value={null} basePath="/blueprint" />
+        <h1 className="font-sans text-2xl font-semibold tracking-tight">
+          {expanded ? "Blueprint editor" : "Current Blueprint"}
+        </h1>
+        <ProjectPicker projects={projects} value={null} basePath={persistBasePath} />
         <EmptyState
           icon={<FileTextIcon className="size-6" />}
           title="Select a project"
@@ -198,36 +244,28 @@ export function BlueprintPage({
   }
   const pid = projectId;
 
+  const baseParams = new URLSearchParams();
+  if (workspaceId) baseParams.set("ws", workspaceId);
+  if (projectId) baseParams.set("project", projectId);
+  const editorExpandUrl = `/blueprint/editor?${baseParams.toString()}`;
+  const revisionsExpandUrl = `/blueprint/revisions?${baseParams.toString()}`;
+
+  function openEditor() {
+    router.push(editorExpandUrl);
+  }
+
+  function handleEditorChange(next: string) {
+    setContent(next);
+    if (projectId) saveDraft(projectId, serverVersion, next);
+  }
+
   async function refreshView() {
     const data = await getBlueprintAction(pid);
     if (data) setView(data);
   }
 
-  // Revision diffs open on a dedicated page (hero + two independently
-  // scrollable columns) so long Blueprints are readable end to end.
-  function openDiff(revisionId: string) {
-    router.push(
-      `/blueprint/diff?project=${encodeURIComponent(pid)}&revision=${encodeURIComponent(revisionId)}`,
-    );
-  }
-
   function applyToolbar(recipe: (typeof TOOLBAR)[number]) {
-    if (mode === "visual") {
-      editorRef.current?.format(recipe.command);
-      return;
-    }
-    const el = textareaRef.current;
-    const start = el?.selectionStart ?? content.length;
-    const end = el?.selectionEnd ?? content.length;
-    const selected = content.slice(start, end) || "text";
-    const wrapped = recipe.wrap(selected);
-    const next = content.slice(0, start) + wrapped + content.slice(end);
-    setContent(next);
-    requestAnimationFrame(() => {
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(start, start + wrapped.length);
-    });
+    editorRef.current?.format(recipe.command);
   }
 
   async function handleLock() {
@@ -239,6 +277,7 @@ export function BlueprintPage({
       setRevisionOpen(false);
       setReason("");
       setSuggested(null);
+      clearDraft(pid);
       await refreshView();
       router.refresh();
     } else {
@@ -280,7 +319,17 @@ export function BlueprintPage({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h1 className="font-sans text-2xl font-semibold tracking-tight">Current Blueprint</h1>
+          {expanded ? (
+            <PageBreadcrumb
+              items={[
+                { label: "Blueprint", href: `/blueprint?${baseParams.toString()}` },
+                { label: "Blueprint editor" },
+              ]}
+            />
+          ) : null}
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">
+            {expanded ? "Blueprint editor" : "Current Blueprint"}
+          </h1>
           {blueprint ? (
             <Badge variant={blueprint.isLocked ? "default" : "outline"}>
               v{blueprint.version} · {blueprint.isLocked ? "Locked" : "Draft"}
@@ -289,7 +338,7 @@ export function BlueprintPage({
             <Badge variant="outline">Not locked</Badge>
           )}
         </div>
-        <ProjectPicker projects={projects} value={projectId} basePath="/blueprint" />
+        <ProjectPicker projects={projects} value={projectId} basePath={persistBasePath} />
       </div>
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
@@ -358,7 +407,7 @@ export function BlueprintPage({
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          {(!blueprint?.isLocked || editing) && mode !== "preview" && (
+          {editing && mode === "visual" && (
             <div className="flex flex-wrap gap-1">
               {TOOLBAR.map((t) => (
                 <Button
@@ -366,7 +415,7 @@ export function BlueprintPage({
                   variant="ghost"
                   size="sm"
                   type="button"
-                  onMouseDown={mode === "visual" ? (e) => e.preventDefault() : undefined}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => applyToolbar(t)}
                 >
                   <t.icon />
@@ -376,47 +425,28 @@ export function BlueprintPage({
             </div>
           )}
 
-          {editing || (!blueprint?.isLocked && mode === "raw") ? (
-            mode === "visual" ? (
-              <MarkdownEditor
-                ref={editorRef}
-                value={content}
-                onChange={setContent}
-                syncRequest={syncRequest}
-              />
-            ) : mode === "raw" ? (
-              <div className="relative">
-                <Textarea
-                  ref={textareaRef}
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  onScroll={rawScrollbar.onScroll}
-                  placeholder="Write the True North as plain text or Markdown…"
-                  className={cn(
-                    "h-72 resize-none pr-8 font-mono text-sm",
-                    scrollbarThumbClass(rawScrollbar.scrolling),
-                  )}
-                  style={scrollbarThumbStyle(rawScrollbar.scrolling)}
-                />
-                <button
-                  type="button"
-                  onClick={() => setRawExpanded(true)}
-                  title="Expand editor"
-                  aria-label="Expand editor"
-                  className="absolute bottom-2 right-2 inline-flex size-6 items-center justify-center rounded-md border border-border bg-background/80 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-background hover:text-foreground"
-                >
-                  <Maximize2Icon className="size-3.5" />
-                </button>
-              </div>
-            ) : (
-              <div className="markdown-body rounded-lg border border-border bg-background/50 px-4 py-3">
-                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-                  {content || "_Nothing locked yet._"}
-                </ReactMarkdown>
-              </div>
-            )
+          {editing && mode === "visual" ? (
+            <MarkdownEditor
+              ref={editorRef}
+              value={content}
+              onChange={handleEditorChange}
+              syncRequest={syncRequest}
+              onExpand={expanded ? undefined : openEditor}
+              className={expanded ? "h-[calc(100vh-22rem)] min-h-[28rem]" : undefined}
+            />
           ) : (
-            <div className="markdown-body rounded-lg border border-border bg-background/50 px-4 py-3">
+            // Same fixed height + internal scroll as the Visual editor, so a
+            // long Blueprint scrolls in place instead of growing the card.
+            // Only the Expand button (inside Visual) should ever get bigger.
+            <div
+              className={cn(
+                "markdown-body overflow-y-auto rounded-lg border border-border bg-background/50 px-4 py-3",
+                expanded ? "h-[calc(100vh-22rem)] min-h-[28rem]" : "h-72",
+                scrollbarThumbClass(previewScrollbar.scrolling),
+              )}
+              style={scrollbarThumbStyle(previewScrollbar.scrolling)}
+              onScroll={previewScrollbar.onScroll}
+            >
               <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
                 {content || "_Nothing locked yet._"}
               </ReactMarkdown>
@@ -425,66 +455,13 @@ export function BlueprintPage({
         </CardContent>
       </Card>
 
-      <Card className="lg:col-span-2">
-        <CardHeader>
-          <CardTitle className="text-lg font-medium">Revision Log</CardTitle>
-          <CardDescription>
-            Immutable record of every change to the True North.
-            {revisions.length > 0 ? ` ${revisions.length} total.` : ""}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {revisions.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No revisions yet.</p>
-          ) : (
-            <div
-              className={
-                "max-h-[26rem] overflow-y-auto rounded-md " +
-                "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent " +
-                "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border"
-              }
-              style={{ scrollbarColor: "hsl(var(--border)) transparent", scrollbarWidth: "thin" }}
-            >
-              <Table className="table-fixed">
-                <TableHeader className="sticky top-0 z-10 bg-card">
-                  <TableRow>
-                    <TableHead className="w-[55%]">Reason</TableHead>
-                    <TableHead className="w-[25%]">Changed</TableHead>
-                    <TableHead className="w-[20%] text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {revisions.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="max-w-0">
-                        {/* Long reasons are kept to one line and truncated instead of
-                            forcing a horizontal scrollbar; click it (or "View diff")
-                            to read the full reason on the dedicated diff page. */}
-                        <button
-                          type="button"
-                          onClick={() => openDiff(r.id)}
-                          title={r.reason}
-                          className="block w-full truncate text-left underline-offset-2 hover:text-foreground hover:underline"
-                        >
-                          {r.reason}
-                        </button>
-                      </TableCell>
-                      <TableCell className="truncate text-muted-foreground">
-                        {new Date(r.createdAt).toLocaleString()}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button size="sm" variant="ghost" onClick={() => openDiff(r.id)}>
-                          View diff
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <div className="lg:col-span-2">
+        <RevisionLogCard
+          revisions={revisions}
+          projectId={pid}
+          expandHref={expanded ? undefined : revisionsExpandUrl}
+        />
+      </div>
       </div>
 
       {revisionOpen && (
@@ -520,35 +497,6 @@ export function BlueprintPage({
           </DialogContent>
         </Dialog>
       )}
-
-      <Dialog open={rawExpanded} onOpenChange={setRawExpanded}>
-        <DialogContent className="flex h-[85vh] max-w-3xl flex-col gap-3">
-          <DialogHeader>
-            <DialogTitle>Blueprint editor</DialogTitle>
-            <DialogDescription>
-              A larger view for reading, writing, or pasting a long Blueprint. Closing returns you to
-              the page — nothing extra to save, it&apos;s the same editor.
-            </DialogDescription>
-          </DialogHeader>
-          {rawExpanded && (
-            <Textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              onScroll={rawExpandedScrollbar.onScroll}
-              placeholder="Write the True North as plain text or Markdown…"
-              className={cn(
-                "flex-1 resize-none font-mono text-sm",
-                scrollbarThumbClass(rawExpandedScrollbar.scrolling),
-              )}
-              style={scrollbarThumbStyle(rawExpandedScrollbar.scrolling)}
-              autoFocus
-            />
-          )}
-          <DialogFooter>
-            <Button onClick={() => setRawExpanded(false)}>Done</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <FoundationRulesCard projectId={pid} />
     </div>
