@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { listProjectsAction } from "@/lib/actions/projects";
 import { getAsBuiltAction, listInspectionsAction } from "@/lib/actions/inspect";
+import { readPersistedProjectCookie } from "@/lib/utils/persisted-project";
 import { AsBuiltDashboard } from "@/components/as-built/as-built-dashboard";
 
 export default async function AsBuiltRoute({
@@ -15,7 +16,13 @@ export default async function AsBuiltRoute({
   if (workspaces.length > 0 && !workspaceId) redirect("/as-built");
 
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
-  const projectId = project && projects.some((p) => p.id === project) ? project : null;
+  const persisted = await readPersistedProjectCookie();
+  const projectId =
+    project && projects.some((p) => p.id === project)
+      ? project
+      : persisted && projects.some((p) => p.id === persisted)
+        ? persisted
+        : null;
 
   const asBuilt = projectId ? await getAsBuiltAction(projectId) : null;
   const inspections = projectId ? await listInspectionsAction(projectId) : [];
@@ -27,6 +34,7 @@ export default async function AsBuiltRoute({
       asBuilt={asBuilt}
       inspections={inspections}
       hasWorkspace={workspaceId !== null}
+      workspaceId={workspaceId}
     />
   );
 }

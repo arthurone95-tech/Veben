@@ -10,13 +10,13 @@ import {
   RefreshCwIcon,
   Loader2Icon,
   ScanSearchIcon,
+  Maximize2Icon,
 } from "lucide-react";
 import {
   captureAsBuiltAction,
   type AsBuiltView,
   type InspectionRow,
 } from "@/lib/actions/inspect";
-import type { AsBuiltSnapshotRow } from "@/lib/utils/as-built-snapshots";
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,53 +28,22 @@ import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import {
+  CommitListItem,
+  DeploymentListItem,
+  InspectionListItem,
+  RuntimeErrorListItem,
+  SnapshotListItem,
+} from "@/components/as-built/as-built-rows";
 
-function stateDotClass(state: string): string {
-  if (state === "READY") return "bg-on-track";
-  if (state === "ERROR") return "bg-destructive";
-  return "bg-primary";
-}
-
-function SnapshotRow({ snapshot, projectId }: { snapshot: AsBuiltSnapshotRow; projectId: string }) {
-  return (
-    <li className="flex flex-wrap items-center gap-2 py-2.5 text-sm">
-      <span className={`size-2 shrink-0 rounded-full ${stateDotClass(snapshot.state)}`} aria-hidden />
-      <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground" title={snapshot.commitSha}>
-        {snapshot.commitSha.slice(0, 7)}
-      </span>
-      <Badge
-        variant={snapshot.state === "ERROR" ? "destructive" : "outline"}
-        className={snapshot.state === "READY" ? "text-on-track" : snapshot.state === "ERROR" ? "text-destructive" : ""}
-      >
-        {snapshot.deployed ? snapshot.state.toLowerCase() : "manual"}
-      </Badge>
-      {snapshot.url ? (
-        <a href={snapshot.url} target="_blank" rel="noreferrer" className="min-w-0 truncate font-medium underline-offset-2 hover:underline">
-          {snapshot.url.replace(/^https?:\/\//, "")}
-        </a>
-      ) : (
-        <span className="min-w-0 truncate text-muted-foreground">No deployment linked</span>
-      )}
-      <span className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-        {relativeTime(snapshot.capturedAt)}
-        {snapshot.deviation !== null && snapshot.band ? (
-          <DeviationBadge band={snapshot.band} score={snapshot.deviation} className="px-2 text-[10px]" />
-        ) : null}
-      </span>
-      {snapshot.deviationId ? (
-        <TraceLauncher
-          projectId={projectId}
-          deviationId={snapshot.deviationId}
-          size="icon-sm"
-          variant="ghost"
-          label={`Inspect snapshot ${snapshot.commitSha.slice(0, 7)}`}
-        >
-          <ScanSearchIcon />
-        </TraceLauncher>
-      ) : null}
-    </li>
-  );
-}
+/** Default number of rows shown per container; expand opens the full list. */
+export const AS_BUILT_LIMITS = {
+  snapshots: 8,
+  runtimeErrors: 5,
+  inspections: 6,
+  deployments: 6,
+  commits: 10,
+} as const;
 
 export function AsBuiltDashboard({
   projects,
@@ -82,17 +51,26 @@ export function AsBuiltDashboard({
   asBuilt,
   inspections,
   hasWorkspace,
+  workspaceId,
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
   asBuilt: AsBuiltView | null;
   inspections: InspectionRow[];
   hasWorkspace: boolean;
+  workspaceId: string | null;
 }) {
   const router = useRouter();
   usePersistedProject({ projects, projectId, basePath: "/as-built" });
   const [capturing, setCapturing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
+
+  const expandHref = (section: string) => {
+    const params = new URLSearchParams();
+    if (workspaceId) params.set("ws", workspaceId);
+    if (projectId) params.set("project", projectId);
+    return `/as-built/${section}?${params.toString()}`;
+  };
 
   async function handleCapture() {
     if (!projectId) return;
@@ -256,10 +234,23 @@ export function AsBuiltDashboard({
                   <span className="w-8" aria-hidden />
                 </div>
                 <ol className="divide-y divide-border">
-                  {asBuilt.snapshots.map((snapshot) => (
-                    <SnapshotRow key={snapshot.id} snapshot={snapshot} projectId={projectId} />
+                  {asBuilt.snapshots.slice(0, AS_BUILT_LIMITS.snapshots).map((snapshot) => (
+                    <SnapshotListItem key={snapshot.id} snapshot={snapshot} projectId={projectId} />
                   ))}
                 </ol>
+                <div className="mt-1 flex justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    nativeButton={false}
+                    render={<a href={expandHref("snapshots")} />}
+                    className="px-2"
+                    aria-label="View all snapshots"
+                    title="View all snapshots"
+                  >
+                    <Maximize2Icon className="size-4" />
+                  </Button>
+                </div>
               </div>
             )}
           </CardContent>
@@ -278,49 +269,26 @@ export function AsBuiltDashboard({
                 description="Connect Sentry to trace runtime behavior per release."
               />
             ) : (
+              <div>
               <ul className="divide-y divide-border">
-                {asBuilt.errorGroups.map((g) => (
-                  <li key={g.id} className="py-2.5 text-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        {g.permalink ? (
-                          <a href={g.permalink} target="_blank" rel="noreferrer" className="truncate font-medium underline-offset-2 hover:underline">
-                            {g.title}
-                          </a>
-                        ) : (
-                          <span className="truncate font-medium">{g.title}</span>
-                        )}
-                        <Badge
-                          variant="outline"
-                          className={
-                            g.level === "error"
-                              ? "text-destructive"
-                              : g.level === "warning"
-                                ? "text-deviation"
-                                : ""
-                          }
-                        >
-                          {g.level ?? "error"}
-                        </Badge>
-                      </div>
-                      <TraceLauncher
-                        projectId={projectId}
-                        commitSha={g.release ?? null}
-                        size="icon-sm"
-                        variant="ghost"
-                        label={`Inspect ${g.title}`}
-                      >
-                        <ScanSearchIcon />
-                      </TraceLauncher>
-                    </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      {g.eventCount} events
-                      {g.release ? ` · release ${g.release.slice(0, 10)}` : ""}
-                      {g.lastSeenAt ? ` · last ${new Date(g.lastSeenAt).toLocaleDateString()}` : ""}
-                    </p>
-                  </li>
+                {asBuilt.errorGroups.slice(0, AS_BUILT_LIMITS.runtimeErrors).map((g) => (
+                  <RuntimeErrorListItem key={g.id} error={g} projectId={projectId} />
                 ))}
               </ul>
+              <div className="mt-1 flex justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  nativeButton={false}
+                  render={<a href={expandHref("runtime-errors")} />}
+                  className="px-2"
+                  aria-label="View all runtime errors"
+                  title="View all runtime errors"
+                >
+                  <Maximize2Icon className="size-4" />
+                </Button>
+              </div>
+            </div>
             )}
           </CardContent>
         </Card>
@@ -343,24 +311,26 @@ export function AsBuiltDashboard({
                 No inspections yet. Run Inspect when drift crosses the major threshold to trace the causal chain.
               </p>
             ) : (
-              <ul className="divide-y divide-border">
-                {inspections.map((row) => (
-                  <li key={row.id} className="flex items-center gap-3 py-2.5">
-                    <span
-                      className={`size-2 shrink-0 rounded-full ${row.status === "open" ? "bg-deviation" : "bg-on-track"}`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {row.commitSha ? row.commitSha.slice(0, 7) : "No commit"} · {row.source}
-                      </p>
-                      <p className="text-xs text-muted-foreground">{new Date(row.createdAt).toLocaleString()}</p>
-                    </div>
-                    <TraceLauncher projectId={projectId} inspectionId={row.id} variant="ghost" size="sm">
-                      Open
-                    </TraceLauncher>
-                  </li>
-                ))}
-              </ul>
+              <div>
+                <ul className="divide-y divide-border">
+                  {inspections.slice(0, AS_BUILT_LIMITS.inspections).map((row) => (
+                    <InspectionListItem key={row.id} row={row} projectId={projectId} />
+                  ))}
+                </ul>
+                <div className="mt-1 flex justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    nativeButton={false}
+                    render={<a href={expandHref("inspections")} />}
+                    className="px-2"
+                    aria-label="View all inspections"
+                    title="View all inspections"
+                  >
+                    <Maximize2Icon className="size-4" />
+                  </Button>
+                </div>
+              </div>
             )}
           </CardContent>
         </Card>
@@ -378,36 +348,26 @@ export function AsBuiltDashboard({
                 description="Connect Vercel with a project token to track what shipped."
               />
             ) : (
-              <ul className="divide-y divide-border">
-                {asBuilt.deployments.map((d) => (
-                  <li key={d.externalId} className="flex flex-wrap items-center gap-2 py-2.5 text-sm">
-                    {d.url ? (
-                      <a href={d.url} target="_blank" rel="noreferrer" className="truncate font-medium underline-offset-2 hover:underline">
-                        {d.url.replace(/^https?:\/\//, "")}
-                      </a>
-                    ) : (
-                      <span className="truncate font-medium">{d.externalId.slice(0, 12)}</span>
-                    )}
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {d.environment}
-                    </Badge>
-                    <Badge
-                      variant="outline"
-                      className={
-                        d.state === "READY"
-                          ? "text-on-track"
-                          : d.state === "ERROR"
-                            ? "text-destructive"
-                            : ""
-                      }
-                    >
-                      {d.state}
-                    </Badge>
-                    {d.commitSha ? <span className="font-mono text-xs text-muted-foreground">{d.commitSha.slice(0, 7)}</span> : null}
-                    {d.deployedAt ? <span className="ml-auto text-xs text-muted-foreground">{new Date(d.deployedAt).toLocaleDateString()}</span> : null}
-                  </li>
-                ))}
-              </ul>
+              <div>
+                <ul className="divide-y divide-border">
+                  {asBuilt.deployments.slice(0, AS_BUILT_LIMITS.deployments).map((d) => (
+                    <DeploymentListItem key={d.externalId} deployment={d} />
+                  ))}
+                </ul>
+                <div className="mt-1 flex justify-end">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    nativeButton={false}
+                    render={<a href={expandHref("deployments")} />}
+                    className="px-2"
+                    aria-label="View all deployments"
+                    title="View all deployments"
+                  >
+                    <Maximize2Icon className="size-4" />
+                  </Button>
+                </div>
+              </div>
             )}
           </CardContent>
         </Card>
@@ -426,15 +386,26 @@ export function AsBuiltDashboard({
               description="Connect GitHub to pull the commit history this project was built from."
             />
           ) : (
-            <ul className="divide-y divide-border">
-              {asBuilt.commits.map((c) => (
-                <li key={c.sha} className="flex items-center gap-3 py-2.5">
-                  <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">{c.sha.slice(0, 7)}</span>
-                  <span className="min-w-0 flex-1 truncate text-sm">{c.message}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{c.author}</span>
-                </li>
-              ))}
-            </ul>
+            <div>
+              <ul className="divide-y divide-border">
+                {asBuilt.commits.slice(0, AS_BUILT_LIMITS.commits).map((c) => (
+                  <CommitListItem key={c.sha} commit={c} />
+                ))}
+              </ul>
+              <div className="mt-1 flex justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  nativeButton={false}
+                  render={<a href={expandHref("recent-commits")} />}
+                  className="px-2"
+                  aria-label="View all recent commits"
+                  title="View all recent commits"
+                >
+                  <Maximize2Icon className="size-4" />
+                </Button>
+              </div>
+            </div>
           )}
         </CardContent>
       </Card>
