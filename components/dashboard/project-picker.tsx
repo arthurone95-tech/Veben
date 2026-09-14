@@ -29,7 +29,7 @@ export function ProjectPicker({
         Project
       </Label>
       <Select
-        value={current ? value : undefined}
+        value={current?.id ?? ""}
         onValueChange={(id) => {
           if (!id) return;
           const params = new URLSearchParams(searchParams.toString());
