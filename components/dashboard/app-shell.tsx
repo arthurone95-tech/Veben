@@ -236,22 +236,51 @@ function MobileSidebarClose() {
 
 /**
  * Desktop hover-preview on the hamburger: while the offcanvas sidebar is
- * collapsed, hovering the trigger shows a transient navigation preview.
- * Clicking the trigger still opens/pins the real sidebar; on tablet/mobile the
- * Sheet is closed by its own blurred backdrop or Escape (docs/16 §4).
+ * collapsed, hovering the trigger shows a transient navigation preview that
+ * stays open while the pointer is over the trigger or the panel. Leaving both
+ * hides it after a short delay so a slow pointer crossing the gap between the
+ * hamburger and the panel still gets a chance to click (docs/16 §4). Clicking
+ * the trigger still opens/pins the real sidebar; on tablet/mobile the Sheet is
+ * closed by its own blurred backdrop or Escape.
  */
 function DesktopNavPreview() {
   const { isMobile, open } = useSidebar();
   const pathname = usePathname();
   const [hovering, setHovering] = React.useState(false);
+  const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = !isMobile && !open && hovering;
 
+  const enter = React.useCallback(() => {
+    if (hideTimer.current) {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+    setHovering(true);
+  }, []);
+
+  const leave = React.useCallback(() => {
+    // Keep the preview alive long enough for the pointer to cross the small
+    // gap between the trigger and the panel; re-entering cancels the timer.
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setHovering(false), 300);
+  }, []);
+
+  React.useEffect(
+    () => () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+    },
+    [],
+  );
+
+  const checkoutActive = pathname === "/pricing" || pathname === "/billing";
+  const general = [
+    { label: "Upgrade to Pro", href: "/pricing", icon: SparklesIcon, active: checkoutActive },
+    { label: "Settings", href: "/settings", icon: SettingsIcon, active: pathname === "/settings" },
+    { label: "Help / Docs", href: "/docs", icon: BookOpenIcon, active: isActivePath(pathname, "/docs") },
+  ];
+
   return (
-    <div
-      className="relative"
-      onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
-    >
+    <div className="relative" onMouseEnter={enter} onMouseLeave={leave}>
       <SidebarTrigger />
       {show ? (
         <div
@@ -261,7 +290,7 @@ function DesktopNavPreview() {
         >
           <div className="flex items-center gap-2 px-2 pt-1 pb-2">
             <BrandLogo iconClassName="size-5" />
-            <span className="text-xs text-muted-foreground">Hover preview</span>
+            <span className="text-xs text-muted-foreground">Sidebar preview</span>
           </div>
           <SidebarSeparator className="mx-0" />
           <ul className="flex flex-col gap-0.5 py-1">
@@ -284,6 +313,26 @@ function DesktopNavPreview() {
                 </li>
               );
             })}
+          </ul>
+          <SidebarSeparator className="mx-0" />
+          <p className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">General</p>
+          <ul className="flex flex-col gap-0.5 pb-1">
+            {general.map((item) => (
+              <li key={item.href}>
+                <a
+                  href={item.href}
+                  className={cn(
+                    "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+                    item.active
+                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                      : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                  )}
+                >
+                  <item.icon />
+                  <span>{item.label}</span>
+                </a>
+              </li>
+            ))}
           </ul>
           <SidebarSeparator className="mx-0" />
           <p className="px-2 pt-1.5 text-xs text-muted-foreground">

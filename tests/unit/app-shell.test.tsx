@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/components/dashboard/app-shell";
 
@@ -163,9 +163,46 @@ describe("AppShell sidebar", () => {
       "href",
       "/history",
     );
+    expect(within(preview).getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+    expect(within(preview).getByRole("link", { name: "Upgrade to Pro" })).toHaveAttribute(
+      "href",
+      "/pricing",
+    );
+  });
 
-    fireEvent.mouseLeave(trigger.parentElement!);
-    expect(screen.queryByRole("navigation", { name: "Sidebar preview" })).not.toBeInTheDocument();
+  it("keeps the hover-preview open while the pointer crosses toward it, then hides after leaving", () => {
+    vi.useFakeTimers();
+    try {
+      renderShell();
+      const sidebar = document.querySelector('[data-slot="sidebar"]');
+      const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
+
+      fireEvent.click(trigger);
+      expect(sidebar).toHaveAttribute("data-state", "collapsed");
+
+      const wrapper = trigger.parentElement!;
+      fireEvent.mouseEnter(wrapper);
+      expect(screen.getByRole("navigation", { name: "Sidebar preview" })).toBeInTheDocument();
+
+      // Leaving the hamburger toward the panel must not dismiss it instantly.
+      fireEvent.mouseLeave(wrapper);
+      expect(screen.getByRole("navigation", { name: "Sidebar preview" })).toBeInTheDocument();
+
+      // Re-entering (e.g. reaching the panel) cancels the pending hide.
+      fireEvent.mouseEnter(wrapper);
+      act(() => vi.advanceTimersByTime(400));
+      expect(screen.getByRole("navigation", { name: "Sidebar preview" })).toBeInTheDocument();
+
+      // Only leaving and waiting out the gap window hides it.
+      fireEvent.mouseLeave(wrapper);
+      act(() => vi.advanceTimersByTime(400));
+      expect(screen.queryByRole("navigation", { name: "Sidebar preview" })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the user/account section at the bottom", () => {
