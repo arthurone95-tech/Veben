@@ -640,7 +640,7 @@ export function LandingPage() {
                 <GitHubMark className="size-4" />
               </a>
               <a
-                href="https://www.youtube.com/@veben"
+                href="https://www.youtube.com/@vebenhq"
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Veben on YouTube"

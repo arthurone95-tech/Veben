@@ -165,12 +165,12 @@ This plan addresses all placeholder links on the landing page footer/navigation.
 |----------|--------|
 | **Low** – Optional marketing channel | **Create YouTube channel** or **remove link** |
 
-**Current state:** Placeholder handle `@veben`
+**Current state:** Channel created with handle `@vebenhq` (the handle `@veben` was already taken on YouTube).
 **Recommendation:** For a developer-focused tool, YouTube is optional. Consider:
 - **Option A:** Create channel with tutorial/content series
 - **Option B:** Remove link – not critical for B2B SaaS
 
-**Decision:** **Remove link** unless there's immediate need for video content. The project roadmap doesn't mention YouTube as a deliverable.
+**Decision (2026-09-12):** **Keep the link.** The channel was created at `@vebenhq` and the landing-page footer now links to `https://www.youtube.com/@vebenhq`.
 
 ---
 
@@ -228,7 +228,7 @@ This plan addresses all placeholder links on the landing page footer/navigation.
 | `/cookies` | Create Cookie policy | Low | Create `app/cookies/page.tsx` |
 | `/security` | Create summary page | Low | Create `app/security/page.tsx` |
 | `github.com/veben` | Fix or remove | Medium | Modify landing-page.tsx footer |
-| `youtube.com/@veben` | Remove | Low | Modify landing-page.tsx footer |
+| `youtube.com/@vebenhq` | Keep (channel created) | Low | Modify landing-page.tsx footer |
 | `tiktok.com/@veben` | Remove | Low | Modify landing-page.tsx footer |
 | `instagram.com/veben` | Remove | Low | Modify landing-page.tsx footer |
 | `wa.me/00000000000` | Remove | Low | Modify landing-page.tsx footer |
