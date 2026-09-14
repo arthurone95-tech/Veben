@@ -290,7 +290,6 @@ function DesktopNavPreview() {
         >
           <div className="flex items-center gap-2 px-2 pt-1 pb-2">
             <BrandLogo iconClassName="size-5" />
-            <span className="text-xs text-muted-foreground">Sidebar preview</span>
           </div>
           <SidebarSeparator className="mx-0" />
           <ul className="flex flex-col gap-0.5 py-1">
@@ -335,9 +334,6 @@ function DesktopNavPreview() {
             ))}
           </ul>
           <SidebarSeparator className="mx-0" />
-          <p className="px-2 pt-1.5 text-xs text-muted-foreground">
-            Click the hamburger to pin the sidebar.
-          </p>
         </div>
       ) : null}
     </div>

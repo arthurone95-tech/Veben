@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Loader2Icon, PaperclipIcon, SearchCheckIcon, CheckCircle2Icon } from "lucide-react";
+import { Loader2Icon, PaperclipIcon, CheckCircle2Icon } from "lucide-react";
 import {
   attachPromptEvidenceAction,
   createInspectionAction,
@@ -173,7 +173,6 @@ export function TraceLauncher({
         aria-label={label}
         title={label}
       >
-        <SearchCheckIcon />
         {children}
       </Button>
 

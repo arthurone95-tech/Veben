@@ -6,10 +6,24 @@
  * A single contentEditable element renders the Markdown subset (bold, italic,
  * headings, lists, code, line breaks) with rich styling while the raw Markdown
  * text remains the source of truth held by the parent (`value`/`onChange`).
- * Because the visible DOM is only replaced when the *external* value changes,
- * native undo/redo (Ctrl+Z/Y) and copy/cut (Ctrl+C/X) keep working inside the
- * editor; toolbar formatting goes through `document.execCommand`, which also
- * participates in the native undo stack.
+ *
+ * Each source line becomes its own top-level DOM block (a `<div>` for plain
+ * text, an `<h1>`-`<h6>` for a heading line, an `<li>` inside a `<ul>` for a
+ * run of bullet lines) instead of grouping a whole paragraph's lines into one
+ * `<p>` with internal `<br>`s. This matters for the toolbar: block-level
+ * browser commands like `formatBlock` ("H1"/"H2") and `insertUnorderedList`
+ * always apply to the *entire* nearest block ancestor of the selection, not
+ * just the highlighted text. With one line per block, that "entire block" is
+ * exactly the line the caret is in — so choosing H1 while a few words are
+ * selected turns that one line into a heading instead of swallowing every
+ * line in the surrounding paragraph. It also matches Chrome's native
+ * behavior for a plain contentEditable (Enter creates a new sibling block),
+ * so native undo/redo (Ctrl+Z/Y), copy/cut, and caret-follows-scroll while
+ * typing at the bottom all keep working without extra plumbing.
+ *
+ * Because the visible DOM is only replaced when the *external* value changes
+ * (see the sync effect below), toolbar formatting via `document.execCommand`
+ * mutates the live DOM directly and participates in the native undo stack.
  *
  * Unknown Markdown (tables, fenced blocks, links, raw text) is rendered
  * verbatim (escaped) and serialized back unchanged, so editing never silently
@@ -19,15 +33,6 @@
 import * as React from "react";
 import { Maximize2Icon } from "lucide-react";
 import { cn } from "cn";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   useAutoHideScrollbar,
   scrollbarThumbClass,
@@ -40,40 +45,56 @@ export interface MarkdownEditorHandle {
   format(command: RichTextCommand): void;
 }
 
-/** Escapes HTML then renders the supported Markdown subset into safe HTML. */
-export function markdownToRichHtml(markdown: string): string {
-  const escaped = markdown.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return escaped
-    .split(/\n{2,}/)
-    .map((block) => {
-      const trimmed = block.trim();
-      if (!trimmed) return "";
-      const lines = trimmed.split("\n");
-      const isBullets = lines.length > 1 && lines.every((l) => /^(\s*[-*+]\s+|\d+\.\s+)/.test(l));
-      if (isBullets) {
-        const items = lines
-          .map((l) => l.replace(/^\s*[-*+]\s+/, "").replace(/^\d+\.\s+/, ""))
-          .map((l) => `<li>${renderInline(l)}</li>`)
-          .join("");
-        return `<ul>${items}</ul>`;
-      }
-      if (lines.length === 1) {
-        const heading = trimmed.match(/^(#{1,6})\s+(.*)$/);
-        if (heading) {
-          const level = Math.min(heading[1].length, 6);
-          return `<h${level}>${renderInline(heading[2])}</h${level}>`;
-        }
-      }
-      return `<p>${lines.map(renderInline).join("<br>")}</p>`;
-    })
-    .join("");
+const BULLET_RE = /^\s*[-*+]\s+/;
+const NUMBERED_RE = /^\s*\d+\.\s+/;
+const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function renderInline(text: string): string {
-  return text
+  return escapeHtml(text)
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/\b_(.+?)_\b/g, "<em>$1</em>")
     .replace(/(^|[^`])`([^`]+)`/g, "$1<code>$2</code>");
+}
+
+/**
+ * Converts Markdown into one block element per line. Consecutive bullet /
+ * numbered lines are grouped into a single `<ul>`; everything else (including
+ * blank lines, which become an empty `<div><br></div>`) is one line = one
+ * block. Empty input renders as literally nothing, so the surface's
+ * `:empty` placeholder CSS still applies.
+ */
+export function markdownToRichHtml(markdown: string): string {
+  if (!markdown.trim()) return "";
+  const lines = markdown.split("\n");
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const heading = HEADING_RE.exec(line);
+    if (heading) {
+      const level = Math.min(heading[1].length, 6);
+      out.push(`<h${level}>${renderInline(heading[2]) || "<br>"}</h${level}>`);
+      i++;
+      continue;
+    }
+    if (BULLET_RE.test(line) || NUMBERED_RE.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && (BULLET_RE.test(lines[i]) || NUMBERED_RE.test(lines[i]))) {
+        const text = lines[i].replace(BULLET_RE, "").replace(NUMBERED_RE, "");
+        items.push(`<li>${renderInline(text) || "<br>"}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+    out.push(`<div>${renderInline(line) || "<br>"}</div>`);
+    i++;
+  }
+  return out.join("");
 }
 
 function inlineText(el: Element): string {
@@ -98,7 +119,8 @@ function inlineText(el: Element): string {
         out += `\`${inlineText(n)}\``;
         break;
       case "br":
-        out += "\n";
+        // Line breaks are expressed at the block level (one line = one
+        // element) now, so a <br> inside a line contributes nothing here.
         break;
       default:
         out += inlineText(n);
@@ -107,54 +129,45 @@ function inlineText(el: Element): string {
   return out;
 }
 
-/** Serializes one block-level element into its Markdown lines. */
-function serializeBlock(el: HTMLElement): string[] {
+/** Serializes one top-level block element into its single Markdown line. */
+function serializeLine(el: HTMLElement): string {
   const tag = el.tagName.toLowerCase();
   const heading = /^h([1-6])$/.exec(tag);
   if (heading) {
-    return [`${"#".repeat(Number(heading[1]))} ${inlineText(el)}`];
+    const text = inlineText(el).trim();
+    return `${"#".repeat(Number(heading[1]))}${text ? ` ${text}` : ""}`;
   }
-  if (tag === "ul" || tag === "ol") {
-    const items: string[] = [];
-    for (const li of Array.from(el.children)) {
-      if (li.tagName.toLowerCase() === "li") items.push(`- ${inlineText(li)}`);
-    }
-    return items;
-  }
-  return inlineText(el)
-    .split("\n")
-    .map((l) => l.replace(/[ \t]+$/g, ""))
-    .filter((l) => l.trim().length > 0);
+  return inlineText(el);
 }
 
 /** Serializes the editor DOM back into the same Markdown subset. */
 export function serializeRichToMarkdown(root: HTMLElement): string {
-  const out: string[] = [];
-  let prevWasBlock = false;
-  const pushBlock = (lines: string[]) => {
-    if (lines.length === 0) return;
-    if (prevWasBlock) out.push("");
-    out.push(...lines);
-    prevWasBlock = true;
-  };
+  const lines: string[] = [];
   for (const child of Array.from(root.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
-      for (const line of (child.textContent ?? "").split("\n")) {
-        const text = line.replace(/^ +| +$/g, "");
-        if (text) {
-          if (prevWasBlock) out.push("");
-          prevWasBlock = false;
-          out.push(text);
-        }
-      }
+      // Stray text directly under the root can appear mid-edit, before the
+      // browser has wrapped it in a block element. Treat it as its own line
+      // rather than dropping it.
+      const text = (child.textContent ?? "").trim();
+      if (text) lines.push(text);
       continue;
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const el = child as HTMLElement;
-    if (el.tagName.toLowerCase() === "br") continue;
-    pushBlock(serializeBlock(el));
+    const tag = el.tagName.toLowerCase();
+    if (tag === "ul" || tag === "ol") {
+      for (const li of Array.from(el.children)) {
+        if (li.tagName.toLowerCase() === "li") lines.push(`- ${inlineText(li)}`);
+      }
+      continue;
+    }
+    if (tag === "br") {
+      lines.push("");
+      continue;
+    }
+    lines.push(serializeLine(el));
   }
-  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+  return lines.join("\n");
 }
 
 export interface MarkdownEditorProps {
@@ -162,6 +175,9 @@ export interface MarkdownEditorProps {
   onChange: (next: string) => void;
   className?: string;
   placeholder?: string;
+  /** Requested when the user clicks the expand affordance; the host routes to
+   *  the dedicated full-screen editor page. */
+  onExpand?: () => void;
   /** Increment to request the host re-sync its DOM from `value` (used when an
    *  external value must apply, e.g. a staged revision). The host is never
    *  re-rendered just because `value` changed while the user is editing: a
@@ -185,9 +201,12 @@ interface EditableSurfaceHandle {
 /**
  * One contentEditable surface: renders `value` once on mount, then leaves the
  * DOM as the source of truth while the user types (only re-synced when an
- * *external* value shows up). Also owns the "only show a scrollbar while
- * actively scrolling" behavior. Mounted twice — once inline, once (larger)
- * inside the expand dialog — each instance getting its own fresh refs/state.
+ * *external* value shows up). Content is written to the DOM imperatively in a
+ * layout effect rather than via React's `dangerouslySetInnerHTML` prop, so an
+ * unrelated re-render of this component (e.g. the scrollbar's own `scrolling`
+ * state toggling) can never cause React to re-stamp — and so discard —
+ * in-progress edits; the effect only runs when `value`/`syncRequest` actually
+ * change. Also owns the "only show a scrollbar while actively scrolling" behavior.
  */
 const EditableSurface = React.forwardRef<
   EditableSurfaceHandle,
@@ -205,7 +224,6 @@ const EditableSurface = React.forwardRef<
 ) {
   const elRef = React.useRef<HTMLDivElement>(null);
   const lastSynced = React.useRef<string | null>(null);
-  const initialHtml = React.useRef(markdownToRichHtml(value)).current;
   const pendingRef = React.useRef<number | null>(null);
   const { scrolling, onScroll } = useAutoHideScrollbar();
 
@@ -216,7 +234,7 @@ const EditableSurface = React.forwardRef<
     },
   }));
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const el = elRef.current;
     if (!el || value === lastSynced.current) return;
     el.innerHTML = markdownToRichHtml(value);
@@ -237,6 +255,11 @@ const EditableSurface = React.forwardRef<
       suppressContentEditableWarning
       data-testid={testId}
       data-placeholder={placeholder}
+      // Force Chrome/Safari/Firefox to agree on one-line-per-block (<div>)
+      // instead of some browsers defaulting to <p> or a bare <br>, so Enter
+      // always creates a new sibling block matching how markdownToRichHtml /
+      // serializeRichToMarkdown above model a line.
+      onFocus={() => document.execCommand("defaultParagraphSeparator", false, "div")}
       onInput={() => {
         const el = elRef.current;
         if (!el) return;
@@ -256,7 +279,6 @@ const EditableSurface = React.forwardRef<
         className,
       )}
       style={scrollbarThumbStyle(scrolling)}
-      dangerouslySetInnerHTML={{ __html: initialHtml }}
     />
   );
 });
@@ -265,11 +287,10 @@ const MarkdownEditorBase: MarkdownEditorComponent = React.forwardRef<
   MarkdownEditorHandle,
   MarkdownEditorProps
 >(function MarkdownEditor(
-    { value, onChange, className, placeholder = "Write the True North as plain text or Markdown…", syncRequest },
+    { value, onChange, className, placeholder = "Write the True North as plain text or Markdown…", syncRequest, onExpand },
     ref,
   ) {
     const compactRef = React.useRef<EditableSurfaceHandle>(null);
-    const [expanded, setExpanded] = React.useState(false);
 
     const format = React.useCallback(
       (command: RichTextCommand) => {
@@ -304,53 +325,28 @@ const MarkdownEditorBase: MarkdownEditorComponent = React.forwardRef<
     React.useImperativeHandle(ref, () => ({ format }));
 
     return (
-      <>
-        <div className="relative">
-          <EditableSurface
-            ref={compactRef}
-            value={value}
-            onChange={onChange}
-            syncRequest={syncRequest}
-            placeholder={placeholder}
-            testId="blueprint-editor"
-            className={cn("h-72 pr-8", className)}
-          />
+      <div className="relative">
+        <EditableSurface
+          ref={compactRef}
+          value={value}
+          onChange={onChange}
+          syncRequest={syncRequest}
+          placeholder={placeholder}
+          testId="blueprint-editor"
+          className={cn("h-72 pr-8", className)}
+        />
+        {onExpand ? (
           <button
             type="button"
-            onClick={() => setExpanded(true)}
+            onClick={onExpand}
             title="Expand editor"
             aria-label="Expand editor"
             className="absolute bottom-2 right-2 inline-flex size-6 items-center justify-center rounded-md border border-border bg-background/80 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-background hover:text-foreground"
           >
             <Maximize2Icon className="size-3.5" />
           </button>
-        </div>
-
-        <Dialog open={expanded} onOpenChange={setExpanded}>
-          <DialogContent className="flex h-[85vh] max-w-3xl flex-col gap-3">
-            <DialogHeader>
-              <DialogTitle>Blueprint editor</DialogTitle>
-              <DialogDescription>
-                A larger view for reading, writing, or pasting a long Blueprint. Closing returns you
-                to the page — nothing extra to save, it&apos;s the same editor.
-              </DialogDescription>
-            </DialogHeader>
-            {expanded && (
-              <EditableSurface
-                value={value}
-                onChange={onChange}
-                syncRequest={syncRequest}
-                placeholder={placeholder}
-                testId="blueprint-editor-expanded"
-                className="flex-1"
-              />
-            )}
-            <DialogFooter>
-              <Button onClick={() => setExpanded(false)}>Done</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </>
+        ) : null}
+      </div>
     );
   });
 
