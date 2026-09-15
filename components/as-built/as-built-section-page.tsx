@@ -38,8 +38,8 @@ export function AsBuiltSectionPage({
   if (projectId) params.set("project", projectId);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-1.5 lg:sticky lg:top-14 lg:z-20">
+    <div>
+      <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
         <PageBreadcrumb
           items={[
             { label: "As-Built", href: `/as-built?${params.toString()}` },
@@ -49,15 +49,17 @@ export function AsBuiltSectionPage({
         <ProjectPicker projects={projects} value={projectId} basePath={sectionPath} />
       </div>
 
-      {projectId ? (
-        children
-      ) : (
-        <EmptyState
-          icon={<BoxesIcon className="size-6" />}
-          title="Select a project"
-          description="Choose a project to browse its As-Built records."
-        />
-      )}
+      <div className="mt-4 md:mt-5">
+        {projectId ? (
+          children
+        ) : (
+          <EmptyState
+            icon={<BoxesIcon className="size-6" />}
+            title="Select a project"
+            description="Choose a project to browse its As-Built records."
+          />
+        )}
+      </div>
     </div>
   );
 }
