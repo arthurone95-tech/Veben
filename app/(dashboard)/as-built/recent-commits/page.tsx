@@ -9,7 +9,7 @@ export default async function RecentCommitsRoute({
 }: {
   searchParams: Promise<{ ws?: string; project?: string }>;
 }) {
-  const { workspaces, workspaceId, projects, projectId, projectName } =
+  const { workspaces, workspaceId, projects, projectId } =
     await resolveWorkspaceProject(await searchParams);
   if (workspaces.length > 0 && !workspaceId) redirect("/as-built/recent-commits");
 
@@ -19,13 +19,18 @@ export default async function RecentCommitsRoute({
     <AsBuiltSectionPage
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       projectId={projectId}
-      projectName={projectName}
       workspaceId={workspaceId}
       sectionLabel="Recent Commits"
       sectionPath="/as-built/recent-commits"
     >
       {projectId ? (
-        <AsBuiltSectionContent section="recent-commits" asBuilt={asBuilt} inspections={[]} projectId={projectId} />
+        <AsBuiltSectionContent
+          section="recent-commits"
+          asBuilt={asBuilt}
+          inspections={[]}
+          projectId={projectId}
+          title="Recent Commits"
+        />
       ) : null}
     </AsBuiltSectionPage>
   );

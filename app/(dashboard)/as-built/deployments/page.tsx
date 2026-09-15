@@ -9,7 +9,7 @@ export default async function DeploymentsRoute({
 }: {
   searchParams: Promise<{ ws?: string; project?: string }>;
 }) {
-  const { workspaces, workspaceId, projects, projectId, projectName } =
+  const { workspaces, workspaceId, projects, projectId } =
     await resolveWorkspaceProject(await searchParams);
   if (workspaces.length > 0 && !workspaceId) redirect("/as-built/deployments");
 
@@ -19,13 +19,18 @@ export default async function DeploymentsRoute({
     <AsBuiltSectionPage
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       projectId={projectId}
-      projectName={projectName}
       workspaceId={workspaceId}
       sectionLabel="Deployments"
       sectionPath="/as-built/deployments"
     >
       {projectId ? (
-        <AsBuiltSectionContent section="deployments" asBuilt={asBuilt} inspections={[]} projectId={projectId} />
+        <AsBuiltSectionContent
+          section="deployments"
+          asBuilt={asBuilt}
+          inspections={[]}
+          projectId={projectId}
+          title="Deployments"
+        />
       ) : null}
     </AsBuiltSectionPage>
   );

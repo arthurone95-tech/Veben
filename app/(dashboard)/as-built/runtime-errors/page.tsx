@@ -9,7 +9,7 @@ export default async function RuntimeErrorsRoute({
 }: {
   searchParams: Promise<{ ws?: string; project?: string }>;
 }) {
-  const { workspaces, workspaceId, projects, projectId, projectName } =
+  const { workspaces, workspaceId, projects, projectId } =
     await resolveWorkspaceProject(await searchParams);
   if (workspaces.length > 0 && !workspaceId) redirect("/as-built/runtime-errors");
 
@@ -19,13 +19,18 @@ export default async function RuntimeErrorsRoute({
     <AsBuiltSectionPage
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       projectId={projectId}
-      projectName={projectName}
       workspaceId={workspaceId}
       sectionLabel="Runtime errors"
       sectionPath="/as-built/runtime-errors"
     >
       {projectId ? (
-        <AsBuiltSectionContent section="runtime-errors" asBuilt={asBuilt} inspections={[]} projectId={projectId} />
+        <AsBuiltSectionContent
+          section="runtime-errors"
+          asBuilt={asBuilt}
+          inspections={[]}
+          projectId={projectId}
+          title="Runtime errors"
+        />
       ) : null}
     </AsBuiltSectionPage>
   );

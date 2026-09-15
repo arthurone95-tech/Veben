@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { BoxesIcon } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
@@ -11,11 +10,15 @@ import { usePersistedProject } from "@/components/dashboard/use-persisted-projec
 /** Shared shell for the dedicated As-Built section pages (/as-built/snapshots,
  *  /as-built/runtime-errors, /as-built/inspections, /as-built/deployments,
  *  /as-built/recent-commits): breadcrumb header + project picker + the full,
- *  uncapped list rendered by the caller. */
+ *  uncapped list rendered by the caller.
+ *
+ *  The breadcrumb bar stays pinned below the app header on large screens
+ *  (lg:sticky) so the user always knows where they are; on smaller screens it
+ *  scrolls away with the page. The project name is intentionally not shown here
+ *  because the ProjectPicker dropdown already displays it. */
 export function AsBuiltSectionPage({
   projects,
   projectId,
-  projectName,
   workspaceId,
   sectionLabel,
   sectionPath,
@@ -23,7 +26,6 @@ export function AsBuiltSectionPage({
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
-  projectName: string | null;
   workspaceId: string | null;
   sectionLabel: string;
   sectionPath: string;
@@ -37,17 +39,13 @@ export function AsBuiltSectionPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <PageBreadcrumb
-            items={[
-              { label: "As-Built", href: `/as-built?${params.toString()}` },
-              { label: sectionLabel },
-            ]}
-          />
-          <h1 className="font-sans text-2xl font-semibold tracking-tight">{sectionLabel}</h1>
-          {projectName ? <Badge variant="outline">{projectName}</Badge> : null}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background px-4 py-3 lg:sticky lg:top-14 lg:z-20">
+        <PageBreadcrumb
+          items={[
+            { label: "As-Built", href: `/as-built?${params.toString()}` },
+            { label: sectionLabel },
+          ]}
+        />
         <ProjectPicker projects={projects} value={projectId} basePath={sectionPath} />
       </div>
 

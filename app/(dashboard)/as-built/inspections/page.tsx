@@ -9,7 +9,7 @@ export default async function InspectionsRoute({
 }: {
   searchParams: Promise<{ ws?: string; project?: string }>;
 }) {
-  const { workspaces, workspaceId, projects, projectId, projectName } =
+  const { workspaces, workspaceId, projects, projectId } =
     await resolveWorkspaceProject(await searchParams);
   if (workspaces.length > 0 && !workspaceId) redirect("/as-built/inspections");
 
@@ -22,7 +22,6 @@ export default async function InspectionsRoute({
     <AsBuiltSectionPage
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       projectId={projectId}
-      projectName={projectName}
       workspaceId={workspaceId}
       sectionLabel="Inspections"
       sectionPath="/as-built/inspections"
@@ -33,6 +32,7 @@ export default async function InspectionsRoute({
           asBuilt={asBuilt}
           inspections={inspections}
           projectId={projectId}
+          title="Inspections"
         />
       ) : null}
     </AsBuiltSectionPage>
