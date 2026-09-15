@@ -26,13 +26,11 @@ import { TraceTimeline } from "@/components/inspect/trace-timeline";
 export function InspectPage({
   projects,
   projectId,
-  projectName,
   data,
   workspaceId,
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
-  projectName: string | null;
   data: InspectionPageView | null;
   workspaceId: string | null;
 }) {
@@ -102,41 +100,25 @@ export function InspectPage({
     }
   }
 
-  if (!data) {
-    return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <PageBreadcrumb
-              items={[{ label: "Drift", href: driftUrl }, { label: "Inspect" }]}
-            />
-            <h1 className="font-sans text-2xl font-semibold tracking-tight">Inspect</h1>
-          </div>
-          <ProjectPicker projects={projects} value={projectId} basePath="/drift" />
-        </div>
-        <EmptyState
-          icon={<SearchCheckIcon className="size-6" />}
-          title="Inspection not found"
-          description="The inspection you opened could not be found for this project."
-        />
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <PageBreadcrumb
-            items={[{ label: "Drift", href: driftUrl }, { label: "Inspect" }]}
-          />
-          <h1 className="font-sans text-2xl font-semibold tracking-tight">Inspect</h1>
-          {projectName ? <Badge variant="outline">{projectName}</Badge> : null}
-        </div>
+    <div>
+      <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
+        <PageBreadcrumb items={[{ label: "Drift", href: driftUrl }, { label: "Inspect" }]} />
         <ProjectPicker projects={projects} value={projectId} basePath="/drift" />
       </div>
 
-      <Card>
+      <div className="mt-4 md:mt-5">
+        {!data ? (
+          <EmptyState
+            icon={<SearchCheckIcon className="size-6" />}
+            title="Inspection not found"
+            description="The inspection you opened could not be found for this project."
+          />
+        ) : (
+          <div className="space-y-6">
+            <h1 className="font-sans text-lg font-semibold tracking-tight">Inspect</h1>
+
+            <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="text-lg font-medium">Inspection</CardTitle>
@@ -248,6 +230,9 @@ export function InspectPage({
           )}
         </CardContent>
       </Card>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

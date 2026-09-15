@@ -13,18 +13,6 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
 
-// The app's current thin vertical scrollbar treatment (same as the Revision
-// Log and previous diff dialog): slim webkit thumb over a transparent track,
-// plus the Firefox thin colorized variant.
-const SCROLLBAR =
-  "[&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent " +
-  "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border";
-
-const SCROLLBAR_STYLE: React.CSSProperties = {
-  scrollbarColor: "hsl(var(--border)) transparent",
-  scrollbarWidth: "thin",
-};
-
 export default async function RevisionDiffRoute({
   searchParams,
 }: {
@@ -38,7 +26,6 @@ export default async function RevisionDiffRoute({
 
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
   const projectId = project && projects.some((p) => p.id === project) ? project : null;
-  const projectName = projects.find((p) => p.id === projectId)?.name ?? null;
   const revisionRow = projectId && revision ? await getRevisionAction(projectId, revision) : null;
 
   if (!workspaceId) {
@@ -52,48 +39,52 @@ export default async function RevisionDiffRoute({
   }
 
   const header = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3">
-        <PageBreadcrumb
-          items={[
-            { label: "Blueprint", href: `/blueprint?project=${projectId ?? ""}` },
-            { label: "Revision Diff" },
-          ]}
-        />
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">Revision Diff</h1>
-        {projectName ? <Badge variant="outline">{projectName}</Badge> : null}
-      </div>
+    <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
+      <PageBreadcrumb
+        items={[
+          { label: "Blueprint", href: `/blueprint?project=${projectId ?? ""}` },
+          { label: "Revision Diff" },
+        ]}
+      />
       <ProjectPicker projects={projects.map((p) => ({ id: p.id, name: p.name }))} value={projectId} basePath="/blueprint" />
     </div>
   );
 
   return (
-    <div className="space-y-6">
+    <div>
       {header}
 
-      {!projectId ? (
-        <EmptyState
-          icon={<GitCompareIcon className="size-6" />}
-          title="Select a project"
-          description="Choose a project to view its revision differences."
-        />
-      ) : !revisionRow ? (
-        <EmptyState
-          icon={<GitCompareIcon className="size-6" />}
-          title="Revision not found"
-          description="The revision you opened could not be found for this project."
-        />
-      ) : (
-        <>
-          <Card>
+      <div className="mt-4 md:mt-5">
+        {!projectId ? (
+          <div className="space-y-3">
+            <h1 className="font-sans text-lg font-semibold tracking-tight">Revision Diff</h1>
+            <EmptyState
+              icon={<GitCompareIcon className="size-6" />}
+              title="Select a project"
+              description="Choose a project to view its revision differences."
+            />
+          </div>
+        ) : !revisionRow ? (
+          <div className="space-y-3">
+            <h1 className="font-sans text-lg font-semibold tracking-tight">Revision Diff</h1>
+            <EmptyState
+              icon={<GitCompareIcon className="size-6" />}
+              title="Revision not found"
+              description="The revision you opened could not be found for this project."
+            />
+          </div>
+        ) : (
+          <div className="space-y-6">
+            <h1 className="font-sans text-lg font-semibold tracking-tight">Revision Diff</h1>
+            <Card>
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="text-lg font-medium">Why the True North intent changed</CardTitle>
                 <Badge variant="outline">{new Date(revisionRow.createdAt).toLocaleString()}</Badge>
               </div>
               <CardDescription>
-                Changes archived when the previous Blueprint was replaced. Scroll each side
-                independently to compare long content.
+                Changes archived when the previous Blueprint was replaced. Long lines wrap;
+                scroll each side vertically to compare long content.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -111,10 +102,8 @@ export default async function RevisionDiffRoute({
               </div>
               <div
                 className={cn(
-                  "markdown-body h-[28rem] overflow-y-auto rounded-lg border border-border bg-background/50 px-5 py-4 lg:h-[calc(100vh-19rem)]",
-                  SCROLLBAR,
+                  "markdown-body h-[28rem] overflow-y-auto overflow-x-hidden rounded-lg border border-border bg-background/50 px-5 py-4 lg:h-[calc(100vh-19rem)]",
                 )}
-                style={SCROLLBAR_STYLE}
               >
                 {revisionRow.previousContent ? (
                   <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
@@ -137,10 +126,8 @@ export default async function RevisionDiffRoute({
               </div>
               <div
                 className={cn(
-                  "markdown-body h-[28rem] overflow-y-auto rounded-lg border border-border bg-background/50 px-5 py-4 lg:h-[calc(100vh-19rem)]",
-                  SCROLLBAR,
+                  "markdown-body h-[28rem] overflow-y-auto overflow-x-hidden rounded-lg border border-border bg-background/50 px-5 py-4 lg:h-[calc(100vh-19rem)]",
                 )}
-                style={SCROLLBAR_STYLE}
               >
                 <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
                   {revisionRow.newContent}
@@ -148,8 +135,9 @@ export default async function RevisionDiffRoute({
               </div>
             </section>
           </div>
-        </>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

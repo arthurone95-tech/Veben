@@ -229,16 +229,27 @@ export function BlueprintPage({
   }
   if (!projectId) {
     return (
-      <div className="space-y-6">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">
-          {expanded ? "Blueprint editor" : "Current Blueprint"}
-        </h1>
-        <ProjectPicker projects={projects} value={null} basePath={persistBasePath} />
-        <EmptyState
-          icon={<FileTextIcon className="size-6" />}
-          title="Select a project"
-          description="Choose a project to view or edit its Blueprint (True North)."
-        />
+      <div>
+        {expanded ? (
+          <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
+            <PageBreadcrumb
+              items={[{ label: "Blueprint", href: "/blueprint" }, { label: "editor" }]}
+            />
+            <ProjectPicker projects={projects} value={null} basePath={persistBasePath} />
+          </div>
+        ) : (
+          <div className="space-y-6">
+            <h1 className="font-sans text-2xl font-semibold tracking-tight">Current Blueprint</h1>
+            <ProjectPicker projects={projects} value={null} basePath={persistBasePath} />
+          </div>
+        )}
+        <div className={cn("space-y-6", expanded && "mt-4 md:mt-5")}>
+          <EmptyState
+            icon={<FileTextIcon className="size-6" />}
+            title="Select a project"
+            description="Choose a project to view or edit its Blueprint (True North)."
+          />
+        </div>
       </div>
     );
   }
@@ -316,31 +327,43 @@ export function BlueprintPage({
   const changed = blueprint ? content.trim() !== blueprint.content.trim() && content.trim().length > 0 : content.trim().length > 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          {expanded ? (
+    <div className={cn(!expanded && "space-y-6")}>
+      {expanded ? (
+        <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
+          <div className="flex flex-wrap items-center gap-3">
             <PageBreadcrumb
               items={[
                 { label: "Blueprint", href: `/blueprint?${baseParams.toString()}` },
-                { label: "Blueprint editor" },
+                { label: "editor" },
               ]}
             />
-          ) : null}
-          <h1 className="font-sans text-2xl font-semibold tracking-tight">
-            {expanded ? "Blueprint editor" : "Current Blueprint"}
-          </h1>
-          {blueprint ? (
-            <Badge variant={blueprint.isLocked ? "default" : "outline"}>
-              v{blueprint.version} · {blueprint.isLocked ? "Locked" : "Draft"}
-            </Badge>
-          ) : (
-            <Badge variant="outline">Not locked</Badge>
-          )}
+            {blueprint ? (
+              <Badge variant={blueprint.isLocked ? "default" : "outline"}>
+                v{blueprint.version} · {blueprint.isLocked ? "Locked" : "Draft"}
+              </Badge>
+            ) : (
+              <Badge variant="outline">Not locked</Badge>
+            )}
+          </div>
+          <ProjectPicker projects={projects} value={projectId} basePath={persistBasePath} />
         </div>
-        <ProjectPicker projects={projects} value={projectId} basePath={persistBasePath} />
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h1 className="font-sans text-2xl font-semibold tracking-tight">Current Blueprint</h1>
+            {blueprint ? (
+              <Badge variant={blueprint.isLocked ? "default" : "outline"}>
+                v{blueprint.version} · {blueprint.isLocked ? "Locked" : "Draft"}
+              </Badge>
+            ) : (
+              <Badge variant="outline">Not locked</Badge>
+            )}
+          </div>
+          <ProjectPicker projects={projects} value={projectId} basePath={persistBasePath} />
+        </div>
+      )}
 
+      <div className={cn("space-y-6", expanded && "mt-4 md:mt-5")}>
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
 
       {suggested ? (
@@ -355,8 +378,8 @@ export function BlueprintPage({
         </StatusBanner>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-5 lg:items-start">
-        <Card className="lg:col-span-3">
+      <div className={cn("grid gap-6 lg:items-start", expanded ? "" : "lg:grid-cols-5")}>
+        <Card className={expanded ? "" : "lg:col-span-3"}>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
           <div>
             <CardTitle className="text-lg font-medium">
@@ -455,7 +478,7 @@ export function BlueprintPage({
         </CardContent>
       </Card>
 
-      <div className="lg:col-span-2">
+      <div className={expanded ? "" : "lg:col-span-2"}>
         <RevisionLogCard
           revisions={revisions}
           projectId={pid}
@@ -499,6 +522,7 @@ export function BlueprintPage({
       )}
 
       <FoundationRulesCard projectId={pid} />
+      </div>
     </div>
   );
 }
