@@ -51,7 +51,7 @@ function renderItems(items?: TraceItem[] | null) {
                 {item.value}
               </a>
             ) : isPatch ? (
-              <pre className="mt-1 max-h-40 overflow-auto rounded-md bg-muted/60 p-2 font-mono text-[10px] leading-relaxed text-foreground/80">
+              <pre className="mt-1 max-h-40 overflow-y-auto overflow-x-hidden break-words rounded-md bg-muted/60 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-foreground/80">
                 {item.value.slice("```diff\n".length, item.value.length - "\n```".length)}
               </pre>
             ) : (

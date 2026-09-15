@@ -133,7 +133,7 @@ export function ProjectsPage({
                 className="max-w-72"
                 aria-label="Filter projects"
               />
-              <div className="w-full overflow-x-auto">
+              <div className="w-full overflow-x-hidden">
                 <Table className="table-fixed">
                 <TableHeader>
                   <TableRow>
@@ -141,13 +141,13 @@ export function ProjectsPage({
                     <TableHead className="hidden w-[26%] min-w-0 lg:table-cell">
                       Repository
                     </TableHead>
-                    <TableHead className="w-[18%] min-w-28 whitespace-nowrap text-center">
+                    <TableHead className="w-[18%] min-w-28 text-center">
                       Blueprint
                     </TableHead>
-                    <TableHead className="w-[16%] min-w-24 whitespace-nowrap text-center">
+                    <TableHead className="w-[16%] min-w-24 text-center">
                       Drift
                     </TableHead>
-                    <TableHead className="w-20 whitespace-nowrap text-center">
+                    <TableHead className="w-20 text-center">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -171,7 +171,7 @@ export function ProjectsPage({
                           }
                         />
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-center">
+                      <TableCell className="text-center">
                         {p.blueprintVersion ? (
                           <Badge variant={p.isLocked ? "default" : "outline"}>
                             v{p.blueprintVersion}
@@ -183,7 +183,7 @@ export function ProjectsPage({
                           <span className="text-sm text-muted-foreground">Not locked</span>
                         )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-center">
+                      <TableCell className="text-center">
                         {p.latestScore !== null && p.latestBand ? (
                           <DeviationBadge band={p.latestBand} score={p.latestScore} />
                         ) : (

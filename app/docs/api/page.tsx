@@ -51,7 +51,7 @@ function Endpoint({
           <div>
             <dt className="font-medium">Example request</dt>
             <dd className="mt-1">
-              <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed">
+              <pre className="overflow-x-hidden break-words rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
                 {request}
               </pre>
             </dd>
@@ -60,7 +60,7 @@ function Endpoint({
         <div>
           <dt className="font-medium">Response</dt>
           <dd className="mt-1">
-            <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed">
+            <pre className="overflow-x-hidden break-words rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
               {response}
             </pre>
           </dd>
