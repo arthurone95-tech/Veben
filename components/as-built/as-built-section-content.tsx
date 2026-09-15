@@ -136,8 +136,8 @@ export function AsBuiltSectionContent({
   }
 
   return (
-    <div className="space-y-4">
-      <h1 className="font-sans text-2xl font-semibold tracking-tight">{title}</h1>
+    <div className="space-y-3">
+      <h1 className="font-sans text-lg font-semibold tracking-tight">{title}</h1>
       {content}
     </div>
   );

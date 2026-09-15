@@ -38,8 +38,8 @@ export function AsBuiltSectionPage({
   if (projectId) params.set("project", projectId);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background px-4 py-3 lg:sticky lg:top-14 lg:z-20">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-1.5 lg:sticky lg:top-14 lg:z-20">
         <PageBreadcrumb
           items={[
             { label: "As-Built", href: `/as-built?${params.toString()}` },
