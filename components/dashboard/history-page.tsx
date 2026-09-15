@@ -34,6 +34,7 @@ import { usePersistedProject } from "@/components/dashboard/use-persisted-projec
 import { StatusBanner } from "@/components/shared/status-banner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HistoryEvent } from "@/lib/actions/history";
+import { createInspectionAction } from "@/lib/actions/inspect";
 
 export function HistoryPage({
   projects,
@@ -89,6 +90,26 @@ export function HistoryPage({
       inspection: inspectionId,
     });
     router.push(`/drift/inspect?${params.toString()}`);
+  };
+
+  const [creatingInspection, setCreatingInspection] = React.useState<string | null>(null);
+
+  const handleInspectDeviation = async (deviationId: string | null) => {
+    if (!projectId || !workspaceId || !deviationId) return;
+    if (creatingInspection) return;
+    setCreatingInspection(deviationId);
+    try {
+      const result = await createInspectionAction(projectId, deviationId);
+      if (!result.ok) return;
+      const params = new URLSearchParams({
+        ws: workspaceId,
+        project: projectId,
+        inspection: result.inspection.id,
+      });
+      router.push(`/drift/inspect?${params.toString()}`);
+    } finally {
+      setCreatingInspection(null);
+    }
   };
 
   const handleViewRevisionDiff = (revisionId: string) => {
@@ -243,6 +264,8 @@ export function HistoryPage({
               key={event.id}
               event={event}
               onInspect={handleInspect}
+              onInspectDeviation={handleInspectDeviation}
+              creatingInspection={creatingInspection}
               onViewRevisionDiff={handleViewRevisionDiff}
             />
           ))}
@@ -275,12 +298,16 @@ type HistoryFilter = "all" | "revision" | "inspection" | "deviation" | "foundati
 interface HistoryEventCardProps {
   event: HistoryEvent;
   onInspect: (deviationId: string | null, inspectionId: string) => void;
+  onInspectDeviation: (deviationId: string | null) => void;
+  creatingInspection: string | null;
   onViewRevisionDiff: (revisionId: string) => void;
 }
 
 function HistoryEventCard({
   event,
   onInspect,
+  onInspectDeviation,
+  creatingInspection,
   onViewRevisionDiff,
 }: HistoryEventCardProps) {
   const getTypeInfo = (type: HistoryEvent["type"]) => {
@@ -326,17 +353,69 @@ function HistoryEventCard({
 
   const { label, icon, color } = getTypeInfo(event.type);
 
+  const titleHasLabel = event.title.toLowerCase().startsWith(label.toLowerCase());
+
+  const actions = (
+    <div className="flex items-center gap-1 text-xs">
+      {event.type === "inspection" && event.inspectionData && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => {
+            // Navigate to inspection detail page
+            const deviationId = event.inspectionData?.deviationId ?? null;
+            onInspect(deviationId, event.id);
+          }}
+          disabled={!event.inspectionData}
+        >
+          <SearchCheckIcon className="h-3 w-3" />
+        </Button>
+      )}
+      {event.type === "revision" && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => {
+            // Navigate to revision diff page
+            onViewRevisionDiff(event.id);
+          }}
+        >
+          <ExternalLink className="h-3 w-3" />
+        </Button>
+      )}
+      {event.type === "deviation" && event.deviationData && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => onInspectDeviation(event.id)}
+          disabled={creatingInspection !== null}
+          aria-label="Inspect this deviation"
+          title="Inspect this deviation"
+        >
+          {creatingInspection === event.id ? (
+            <Loader2Icon className="h-3 w-3 animate-spin" />
+          ) : (
+            <SearchCheckIcon className="h-3 w-3" />
+          )}
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div className="border border-border bg-background p-3 rounded-lg">
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-3 lg:flex-nowrap lg:items-center">
         <div className="flex-shrink-0">
           <div className={cn(color, "h-7 w-7 flex items-center justify-center rounded-full shrink-0")}>
             {React.createElement(icon, { className: "size-3.5" })}
           </div>
         </div>
-        <div className="min-w-0 flex-1 space-y-1">
+        {/* Small screens keep the stacked layout: label/time, title, description, actions. */}
+        <div className="min-w-0 flex-1 space-y-1 lg:hidden">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-sans text-base font-semibold">{label}</h2>
+            {!titleHasLabel && (
+              <h2 className="font-sans text-base font-semibold">{label}</h2>
+            )}
             <time className="shrink-0 text-xs text-muted-foreground">
               {new Date(event.timestamp).toLocaleString()}
             </time>
@@ -345,47 +424,23 @@ function HistoryEventCard({
           {event.description && (
             <p className="truncate text-xs text-muted-foreground">{event.description}</p>
           )}
-          <div className="flex items-center gap-1 text-xs">
-            {event.type === "inspection" && event.inspectionData && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => {
-                  // Navigate to inspection detail page
-                  const deviationId = event.inspectionData?.deviationId ?? null;
-                  onInspect(deviationId, event.id);
-                }}
-                disabled={!event.inspectionData}
-              >
-                <SearchCheckIcon className="h-3 w-3" />
-              </Button>
-            )}
-            {event.type === "revision" && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => {
-                  // Navigate to revision diff page
-                  onViewRevisionDiff(event.id);
-                }}
-              >
-                <ExternalLink className="h-3 w-3" />
-              </Button>
-            )}
-            {event.type === "deviation" && event.deviationData && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => {
-                  // Trigger inspection for this deviation
-                  const snapshotId = event.deviationData?.snapshotId ?? null;
-                  onInspect(snapshotId, event.id);
-                }}
-              >
-                <SearchCheckIcon className="h-3 w-3" />
-              </Button>
-            )}
-          </div>
+          {actions}
+        </div>
+        {/* Large screens collapse into a single compact horizontal row. */}
+        <div className="hidden min-w-0 flex-1 items-center gap-3 lg:flex">
+          {!titleHasLabel && (
+            <h2 className="font-sans text-sm font-semibold shrink-0">{label}</h2>
+          )}
+          <p className="truncate text-sm">{event.title}</p>
+          {event.description && (
+            <p className="truncate text-xs text-muted-foreground">{event.description}</p>
+          )}
+        </div>
+        <div className="hidden shrink-0 items-center gap-3 lg:flex">
+          <time className="shrink-0 text-xs text-muted-foreground">
+            {new Date(event.timestamp).toLocaleString()}
+          </time>
+          {actions}
         </div>
       </div>
     </div>
