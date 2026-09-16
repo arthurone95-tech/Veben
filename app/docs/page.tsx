@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DocsShell, DocSection } from "@/components/docs/docs-shell";
+import { SupportSection } from "@/components/docs/support-section";
 
 export const metadata: Metadata = {
   title: "Veben Documentation",
@@ -58,6 +59,8 @@ export default function DocsHomePage() {
           </li>
         </ul>
       </DocSection>
+
+      <SupportSection />
     </DocsShell>
   );
 }

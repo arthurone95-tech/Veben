@@ -89,7 +89,7 @@ export async function probeProviderTokenAction(
       let projects: { id: string; name: string }[] | undefined;
       if (scope?.teamId) projects = await listVercelProjects(token, scope.teamId);
       await upsertCredential(workspaceId, "vercel", token, scope?.teamId ? { teamId: scope.teamId } : null);
-      trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "vercel" }, userId);
+      await trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "vercel" }, userId);
       revalidatePath("/connections");
       return { ok: true, login: info.login, teams: info.teams, projects };
     }
@@ -98,7 +98,7 @@ export async function probeProviderTokenAction(
     let projects: { slug: string; name: string }[] | undefined;
     if (scope?.org) projects = await listSentryProjects(token, scope.org);
     await upsertCredential(workspaceId, "sentry", token, scope?.org ? { org: scope.org } : null);
-    trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "sentry" }, userId);
+    await trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "sentry" }, userId);
     revalidatePath("/connections");
     return { ok: true, login: info.login, orgs: info.orgs, projects };
   } catch (err) {
@@ -173,7 +173,7 @@ export async function revokeProviderAction(workspaceId: string, provider: Provid
   await db
     .delete(connectorCredentials)
     .where(and(eq(connectorCredentials.workspaceId, workspaceId), eq(connectorCredentials.provider, provider)));
-  trackEvent(APP_EVENTS.CONNECTOR_REVOKED, { provider }, userId);
+  await trackEvent(APP_EVENTS.CONNECTOR_REVOKED, { provider }, userId);
   revalidatePath("/connections");
   return { ok: true as const };
 }

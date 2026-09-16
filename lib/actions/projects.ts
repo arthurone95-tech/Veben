@@ -65,7 +65,7 @@ export async function createProjectAction(input: {
     .returning();
 
   projectCreateWindow.set(dedupeKey, { at: Date.now() });
-  trackEvent(APP_EVENTS.PROJECT_CREATED, {}, userId);
+  await trackEvent(APP_EVENTS.PROJECT_CREATED, {}, userId);
   revalidatePath("/projects");
   revalidatePath("/blueprint");
   return { ok: true as const, project: { id: project.id, name: project.name } };

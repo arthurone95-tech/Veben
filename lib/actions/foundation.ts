@@ -75,7 +75,7 @@ export async function addFoundationRuleAction(
   }
 
   await db.insert(foundations).values({ projectId, rule: trimmed });
-  trackEvent(APP_EVENTS.FOUNDATION_RULE_ADDED, {}, userId);
+  await trackEvent(APP_EVENTS.FOUNDATION_RULE_ADDED, {}, userId);
   revalidatePaths();
   return { ok: true };
 }
@@ -92,7 +92,7 @@ export async function toggleFoundationRuleAction(
   if (!access) return { ok: false, code: "unauthorized", error: "Project not found." };
 
   await db.update(foundations).set({ isActive }).where(eq(foundations.id, ruleId));
-  trackEvent(APP_EVENTS.FOUNDATION_RULE_TOGGLED, { isActive }, userId);
+  await trackEvent(APP_EVENTS.FOUNDATION_RULE_TOGGLED, { isActive }, userId);
   revalidatePaths();
   return { ok: true };
 }
@@ -113,7 +113,7 @@ export async function deleteFoundationRuleAction(ruleId: string): Promise<Founda
     .set({ status: "superseded", foundationId: null })
     .where(and(eq(foundationViolations.foundationId, ruleId), eq(foundationViolations.status, "open")));
   await db.delete(foundations).where(eq(foundations.id, ruleId));
-  trackEvent(APP_EVENTS.FOUNDATION_RULE_DELETED, {}, userId);
+  await trackEvent(APP_EVENTS.FOUNDATION_RULE_DELETED, {}, userId);
   revalidatePaths();
   return { ok: true };
 }

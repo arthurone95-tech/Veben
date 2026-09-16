@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
+import { getStoredPreference, resolveTheme, setThemePreference } from "@/components/shared/theme-preference";
 import {
   Sidebar,
   SidebarContent,
@@ -75,6 +76,13 @@ function isActivePath(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+/** Help/Support link that remembers where the user clicked from, so the docs
+ *  back control can return them to that exact page (e.g. Drift, As-Built). */
+function docsReturnHref(pathname: string) {
+  if (pathname.startsWith("/docs")) return "/docs";
+  return `/docs?from=${encodeURIComponent(pathname)}`;
+}
+
 function AppNav() {
   const pathname = usePathname();
   return (
@@ -103,6 +111,7 @@ function AppNav() {
 function AppGeneralNav() {
   const pathname = usePathname();
   const checkoutActive = pathname === "/pricing" || pathname === "/billing";
+  const docsHref = docsReturnHref(pathname);
   return (
     <>
       <SidebarSeparator />
@@ -130,11 +139,11 @@ function AppGeneralNav() {
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton
-                render={<a href="/docs" />}
+                render={<a href={docsHref} />}
                 isActive={isActivePath(pathname, "/docs")}
               >
                 <BookOpenIcon />
-                <span>Help / Docs</span>
+                <span>Help / Support</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -276,7 +285,7 @@ function DesktopNavPreview() {
   const general = [
     { label: "Upgrade to Pro", href: "/pricing", icon: SparklesIcon, active: checkoutActive },
     { label: "Settings", href: "/settings", icon: SettingsIcon, active: pathname === "/settings" },
-    { label: "Help / Docs", href: "/docs", icon: BookOpenIcon, active: isActivePath(pathname, "/docs") },
+    { label: "Help / Support", href: docsReturnHref(pathname), icon: BookOpenIcon, active: isActivePath(pathname, "/docs") },
   ];
 
   return (
@@ -374,8 +383,8 @@ export function AppShell({
   const [createOpen, setCreateOpen] = React.useState(false);
 
   function toggleTheme() {
-    const dark = document.documentElement.classList.toggle("dark");
-    window.localStorage.setItem("veben-theme", dark ? "dark" : "light");
+    const next = resolveTheme(getStoredPreference()) === "dark" ? "light" : "dark";
+    setThemePreference(next);
   }
 
   return (

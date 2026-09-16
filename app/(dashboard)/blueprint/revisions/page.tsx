@@ -3,7 +3,7 @@ import { GitCompareIcon } from "lucide-react";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { listProjectsAction } from "@/lib/actions/projects";
 import { getBlueprintAction } from "@/lib/actions/blueprint";
-import { readPersistedProjectCookie } from "@/lib/utils/persisted-project";
+import { resolveProjectId } from "@/lib/utils/persisted-project";
 import { RevisionsPage } from "@/components/blueprint/revisions-page";
 import { EmptyState } from "@/components/shared/empty-state";
 
@@ -29,13 +29,7 @@ export default async function BlueprintRevisionsRoute({
   }
 
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
-  const persisted = await readPersistedProjectCookie();
-  const projectId =
-    project && projects.some((p) => p.id === project)
-      ? project
-      : persisted && projects.some((p) => p.id === persisted)
-        ? persisted
-        : null;
+  const projectId = await resolveProjectId(project, projects);
   const data = projectId ? await getBlueprintAction(projectId) : null;
 
   return (

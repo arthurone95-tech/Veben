@@ -136,7 +136,7 @@ export async function syncProjectAction(
 
   await scanFoundationSafely(projectId, commits, snapshot.id);
 
-  trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
+  await trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
   revalidatePath("/drift");
   return { ok: true, deviation: score, band, commits: commits.length };
 }

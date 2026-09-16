@@ -73,7 +73,7 @@ describe("AppShell sidebar", () => {
   const generalLinks = [
     ["Upgrade to Pro", "/pricing"],
     ["Settings", "/settings"],
-    ["Help / Docs", "/docs"],
+    ["Help / Support", "/docs?from=%2Fprojects"],
   ] as const;
 
   it.each(generalLinks)("renders the %s general link separated from workspace nav", (label, href) => {
@@ -115,7 +115,7 @@ describe("AppShell sidebar", () => {
         body
       </AppShell>,
     );
-    expect(screen.getByRole("link", { name: "Help / Docs" })).toHaveAttribute("data-active");
+    expect(screen.getByRole("link", { name: "Help / Support" })).toHaveAttribute("data-active");
     expect(screen.getByRole("link", { name: "Upgrade to Pro" })).not.toHaveAttribute("data-active");
 
     nav.usePathname.mockReturnValue("/billing");

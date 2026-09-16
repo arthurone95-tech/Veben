@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { BookOpenIcon } from "lucide-react";
 import { BrandLogo } from "@/components/shared/brand-logo";
-import { DocsAccountLink } from "@/components/docs/docs-account-link";
+import { DocsBackButton } from "@/components/docs/docs-back-button";
 import { cn } from "cn";
 
 const SECTIONS: { label: string; href: string }[] = [
@@ -34,13 +34,13 @@ export function DocsShell({
       <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
         <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between px-5 md:px-8">
           <div className="flex items-center gap-3">
+            <DocsBackButton />
             <BrandLogo iconClassName="size-5" />
             <span className="hidden items-center gap-1.5 text-sm text-muted-foreground sm:flex">
               <BookOpenIcon className="size-4" />
               Documentation
             </span>
           </div>
-          <DocsAccountLink />
         </div>
       </header>
 

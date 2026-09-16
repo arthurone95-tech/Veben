@@ -4,6 +4,7 @@ import { DocsShell } from "@/components/docs/docs-shell";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/docs/drift",
+  useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
 }));
 
 vi.mock("@/lib/supabase/client", () => ({
@@ -29,9 +30,10 @@ describe("DocsShell", () => {
     expect(screen.getByText("Drift content")).toBeInTheDocument();
   });
 
-  it("offers a way back to the Veben home from the docs header", () => {
+  it("keeps the docs header minimal: no side links, just a back control", () => {
     render(<DocsShell title="Overview">docs</DocsShell>);
-    expect(screen.getByRole("link", { name: "Veben home" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Veben home" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /open dashboard/i })).not.toBeInTheDocument();
   });
 });

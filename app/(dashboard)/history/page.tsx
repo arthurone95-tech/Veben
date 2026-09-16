@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { listProjectsAction } from "@/lib/actions/projects";
 import { getProjectHistoryAction } from "@/lib/actions/history";
-import { readPersistedProjectCookie } from "@/lib/utils/persisted-project";
+import { resolveProjectId } from "@/lib/utils/persisted-project";
 import { HistoryPage } from "@/components/dashboard/history-page";
 
 export default async function HistoryRoute({
@@ -17,13 +17,7 @@ export default async function HistoryRoute({
   if (workspaces.length > 0 && !workspaceId) redirect("/history");
 
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
-  const persisted = await readPersistedProjectCookie();
-  const projectId =
-    project && projects.some((p) => p.id === project)
-      ? project
-      : persisted && projects.some((p) => p.id === persisted)
-        ? persisted
-        : null;
+  const projectId = await resolveProjectId(project, projects);
 
   const history = projectId ? await getProjectHistoryAction(projectId) : [];
 

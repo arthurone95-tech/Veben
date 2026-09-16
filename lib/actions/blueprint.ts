@@ -68,7 +68,7 @@ export async function lockBlueprintAction(input: {
       reason: "Initial Blueprint",
     });
     touchCache();
-    trackEvent(APP_EVENTS.BLUEPRINT_LOCKED, { version: 1 }, userId);
+    await trackEvent(APP_EVENTS.BLUEPRINT_LOCKED, { version: 1 }, userId);
     return { ok: true as const, version: 1 };
   }
 
@@ -93,7 +93,7 @@ export async function lockBlueprintAction(input: {
   });
 
 touchCache();
-    trackEvent(
+    await trackEvent(
       created.version > 1 ? APP_EVENTS.BLUEPRINT_REVISION : APP_EVENTS.BLUEPRINT_LOCKED,
       { version: created.version },
       userId,

@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
 import { APP_EVENTS } from "@/lib/analytics/events";
+import { readStoredOptOut } from "@/components/shared/privacy-preference";
 
 /**
  * Client-side analytics (docs/16 §6, M2).
@@ -14,6 +15,8 @@ import { APP_EVENTS } from "@/lib/analytics/events";
  * - Page views carry only the route path (no query strings), so workspace or
  *   project ids never leave the app.
  * - All calls are wrapped so analytics can never break the UI.
+ * - The Settings → Data & Privacy opt-out disables init, page views, and
+ *   client events entirely (readStoredOptOut, cookie + localStorage).
  */
 
 const KEY = (process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "").trim();
@@ -24,6 +27,7 @@ let posthogClient: typeof posthog | null = null;
 function initPosthog(): void {
   if (posthogClient) return;
   if (!KEY || !HOST) return;
+  if (readStoredOptOut()) return;
   try {
     posthog.init(KEY, {
       api_host: HOST,
@@ -50,6 +54,7 @@ export function PostHogPageView() {
   React.useEffect(() => {
     initPosthog();
     if (!posthogClient || !pathname) return;
+    if (readStoredOptOut()) return;
     try {
       posthogClient.capture(APP_EVENTS.PAGEVIEW, { path: pathname });
     } catch {
@@ -67,6 +72,7 @@ export function trackClientEvent(
   if (typeof window === "undefined") return false;
   initPosthog();
   if (!posthogClient) return false;
+  if (readStoredOptOut()) return false;
   try {
     posthogClient.capture(event, properties);
     return true;

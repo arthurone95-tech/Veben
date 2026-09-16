@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { PostHog } from "posthog-node";
+import { isAnalyticsOptedOut } from "@/lib/analytics/opt-out";
 
 /**
  * Privacy-safe, fail-safe server-side analytics (docs/16 §6, M2).
@@ -9,6 +10,8 @@ import { PostHog } from "posthog-node";
  * - Identity is the SHA-256 hash of the internal user id (a UUID), never an
  *   email address.
  * - Never throws: a PostHog failure must not affect the caller.
+ * - Honours the per-device usage-analytics opt-out (Settings → Data & Privacy):
+ *   an opted-out cookie means no event is captured.
  */
 
 export type EventProperties = Record<string, string | number | boolean | null>;
@@ -29,17 +32,19 @@ export function hashUserId(userId: string): string {
 }
 
 /**
- * Queue an event when analytics is configured. Returns true when the event was
- * queued, false when analytics is off or no user id is available. Never throws.
+ * Queue an event when analytics is configured and the user has not opted out.
+ * Returns true when the event was queued, false when analytics is off, nobody
+ * is identified, or the user opted out. Never throws.
  */
-export function trackEvent(
+export async function trackEvent(
   event: string,
   properties: EventProperties = {},
   userId?: string | null,
-): boolean {
+): Promise<boolean> {
   try {
     const c = getClient();
     if (!c || !userId) return false;
+    if (await isAnalyticsOptedOut()) return false;
     c.capture({
       distinctId: hashUserId(userId),
       event,

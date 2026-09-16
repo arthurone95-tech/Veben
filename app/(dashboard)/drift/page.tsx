@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { listProjectsAction } from "@/lib/actions/projects";
 import { getDriftAction } from "@/lib/actions/sync";
-import { readPersistedProjectCookie } from "@/lib/utils/persisted-project";
+import { resolveProjectId } from "@/lib/utils/persisted-project";
 import { DriftDashboard } from "@/components/drift/drift-dashboard";
 
 export default async function DriftRoute({
@@ -17,13 +17,7 @@ export default async function DriftRoute({
   if (workspaces.length > 0 && !workspaceId) redirect("/drift");
 
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
-  const persisted = await readPersistedProjectCookie();
-  const projectId =
-    project && projects.some((p) => p.id === project)
-      ? project
-      : persisted && projects.some((p) => p.id === persisted)
-        ? persisted
-        : null;
+  const projectId = await resolveProjectId(project, projects);
 
   const drift = projectId ? await getDriftAction(projectId) : null;
 

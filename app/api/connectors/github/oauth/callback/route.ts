@@ -76,7 +76,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/connections?error=oauth_failed", request.url));
   }
 
-  trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "github" }, user.id);
+  await trackEvent(APP_EVENTS.CONNECTOR_CONNECTED, { provider: "github" }, user.id);
   cookieStore.delete(STATE_COOKIE);
   return NextResponse.redirect(
     new URL(`/connections?ws=${pending.workspaceId}&connected=1`, request.url),

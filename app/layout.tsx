@@ -40,7 +40,7 @@ export default function RootLayout({
       <body className="font-sans antialiased">
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("veben-theme")||"dark";document.documentElement.classList.toggle("dark",t==="dark");}catch(e){document.documentElement.classList.add("dark");}})();`,
+            __html: `(function(){try{var t=localStorage.getItem("veben-theme");var dark;if(t==="system"){dark=window.matchMedia("(prefers-color-scheme: dark)").matches;}else if(t==="light"){dark=false;}else{dark=true;}document.documentElement.classList.toggle("dark",dark);}catch(e){document.documentElement.classList.add("dark");}})();`,
           }}
         />
         <ThemeInit />

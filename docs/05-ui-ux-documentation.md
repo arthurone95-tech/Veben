@@ -19,11 +19,11 @@
 Below the Workspace group, separated by a divider (Phase 4):
 1.  **Upgrade to Pro** — opens the Pricing page, which starts the Stripe Checkout (Free) or billing portal (Pro) flow.
 2.  **Settings** — minimal Phase 4 destination; account/workspace preferences land in a later phase.
-3.  **Help / Docs** — opens the public documentation site.
+3.  **Help / Support** — opens the public documentation site, which also hosts the support links.
 
 The sidebar footer keeps the user/account section visually separated from Workspace navigation: the account menu (trigger = avatar + signed-in email) offers **Account** (→ Settings) and **Sign out**.
 
-**Active state:** every sidebar item highlights the route the user is on (accent background). Matching covers nested sub-pages too — `/drift/inspect` highlights **Drift**, `/blueprint/diff` highlights **Blueprint**, any `/docs/…` page highlights **Help / Docs**, and `/billing` or `/pricing` highlights **Upgrade to Pro**.
+**Active state:** every sidebar item highlights the route the user is on (accent background). Matching covers nested sub-pages too — `/drift/inspect` highlights **Drift**, `/blueprint/diff` highlights **Blueprint**, any `/docs/…` page highlights **Help / Support**, and `/billing` or `/pricing` highlights **Upgrade to Pro**.
 
 ### Sub-page navigation
 Detail pages are reached with compact breadcrumbs instead of "Back to <page>" buttons:
@@ -33,7 +33,7 @@ Detail pages are reached with compact breadcrumbs instead of "Back to <page>" bu
 The current crumb is plain foreground text; parent crumbs are muted links.
 
 ### Public documentation exit
-The docs header always shows **Veben home** (→ `/`). When the reader has an active session, an **Open dashboard** button (→ `/projects`) also appears so signed-in users can return to the app without a browser back-click.
+The docs header is kept minimal: a quiet back control (`ChevronLeft`, aria-label "Go back") returns the reader to the exact page they were on before entering the docs. The app shell's **Help / Support** link carries the originating route (`/docs?from=<current path>`), so the back control restores Drift, As-Built, Connections, Settings, etc. When no `from` target exists (for example, the docs were opened from the marketing site), it falls back to the previous browser history entry, then to the signed-in dashboard (`/projects`) or the Veben home (`/`) when opened directly with no navigation history.
 
 ## 3. Critical User Flows
 

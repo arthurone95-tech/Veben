@@ -15,6 +15,8 @@ vi.mock("posthog-js", () => ({
 describe("PostHogProvider (client, analytics disabled)", () => {
   beforeEach(() => {
     capture.mockClear();
+    window.localStorage.clear();
+    document.cookie = "veben-analytics-opt-out=; path=/; max-age=0";
   });
 
   it("renders children unchanged when no analytics credentials exist", () => {
@@ -47,5 +49,11 @@ describe("PostHogProvider (client, analytics disabled)", () => {
     } finally {
       Object.defineProperty(globalThis, "window", { value: win, configurable: true });
     }
+  });
+
+  it("trackClientEvent returns false when the user opted out of analytics", () => {
+    window.localStorage.setItem("veben-analytics-opt-out", "1");
+    expect(trackClientEvent("inspect_launched")).toBe(false);
+    expect(capture).not.toHaveBeenCalled();
   });
 });

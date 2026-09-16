@@ -175,7 +175,7 @@ export async function captureAsBuiltAction(projectId: string) {
     return { ok: false as const, code: result.code ?? "capture_failed", error: result.error ?? "Capture failed." };
   }
 
-  trackEvent(APP_EVENTS.ASBUILT_CAPTURE, { commits: result.commits ?? 0, partial: result.partial ?? false }, userId);
+  await trackEvent(APP_EVENTS.ASBUILT_CAPTURE, { commits: result.commits ?? 0, partial: result.partial ?? false }, userId);
   revalidatePath("/as-built");
   revalidatePath("/drift");
   return {
@@ -329,7 +329,7 @@ export async function resolveInspectionAction(inspectionId: string, reason: stri
     .update(inspections)
     .set({ resolved: true, resolvedReason: reason, resolvedAt: new Date() })
     .where(eq(inspections.id, inspectionId));
-  trackEvent(APP_EVENTS.INSPECTION_RESOLVED, {}, userId);
+  await trackEvent(APP_EVENTS.INSPECTION_RESOLVED, {}, userId);
   revalidatePath("/as-built");
   return { ok: true as const };
 }
