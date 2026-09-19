@@ -45,12 +45,12 @@
 - [x] UI polish (dark/light mode, responsive incl. landing mobile nav, accessibility pass) — Stage 1 UI/UX audit + polish completed.
 - [x] History nav (revisions + inspections log) — full History page shipped.
 - [x] Set up **Stripe** for subscriptions (Free + Pro; Checkout, Customer Portal, webhook sync, dashboard billing page). Requires test keys; not yet live.
-- [~] Set up **Resend** for transactional emails — email utility + templates implemented (`lib/email/`), but not yet wired into any flow (invites/alerts pending).
+- [x] Set up **Resend** for transactional emails — utility + templates implemented; the Foundation-violation alert now emails the workspace owner when new violations are detected (key-gated on `RESEND_API_KEY`, best-effort). Invitation email remains unwired (no multi-user/invite flow yet).
 - [x] Write Public User Documentation and API Documentation — public docs site at `/docs` (9 articles) plus the reconciled `docs/` set.
 - [ ] Open Beta waitlist -> Invite 50 users — not started (pending).
 - [ ] Collect feedback on Deviation Thresholds and UX — not started (pending).
 
-**Remaining before/at beta:** activate NVIDIA, PostHog, Sentry, and Stripe keys in the target environment; wire Resend into workflows; run the E2E suite against a seeded E2E database; point the `veben.app` domain at the Vercel deployment; then open the beta/waitlist.
+**Remaining before/at beta (owner-driven):** activate NVIDIA, PostHog, Sentry, Stripe, and Resend keys in the target environment (verify the sender domain in Resend, and set `SUPABASE_SERVICE_ROLE_KEY` there so Foundation alert emails can resolve the owner); point the `veben.app` domain at the Vercel deployment; then open the beta/waitlist. The seeded-E2E-database suite passes (22/23; the signup-notice test needs a fresh Supabase email-send quota) and Resend is wired into the Foundation-alert workflow.
 
 ## Phase 5: Scale & Enterprise (Future)
 - [ ] Implement Multi-Model AI (Anthropic, Gemini).

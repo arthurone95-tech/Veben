@@ -21,7 +21,7 @@
 | **Monitoring (App)** | Sentry (DSN-gated; `@sentry/nextjs`) |
 | **Analytics (Product)** | PostHog (key-gated) |
 | **Payments** | Stripe (Checkout + Customer Portal + webhook sync) |
-| **Email** | Resend (utility + templates implemented; not yet wired to a flow) |
+| **Email** | Resend (key-gated; Foundation-violation alert emails the workspace owner on new violations) |
 | **Testing Unit** | Vitest + React Testing Library (jsdom) |
 | **Testing E2E** | Playwright |
 | **CI/CD** | GitHub Actions (`.github/workflows/ci.yml`) |
@@ -86,5 +86,6 @@ All variables are documented in `.env.example` with usage notes.
 - **Sentry (own monitoring):** `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN`
 - **Stripe (billing):** `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `NEXT_PUBLIC_APP_URL`
 - **Resend (email):** `RESEND_API_KEY`, `RESEND_FROM_ADDRESS`, `RESEND_FROM_NAME`
+- **Supabase admin (server-only):** `SUPABASE_SERVICE_ROLE_KEY` (resolves the workspace owner's email for Foundation alert emails; `lib/supabase/admin.ts`)
 - **E2E:** `E2E_*` block in `.env.e2e` (dedicated Supabase project; the suite refuses to run otherwise)
 - ~~Inngest~~ (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`) — placeholders in `.env.example` only; Inngest is out of scope and the app never reads them.

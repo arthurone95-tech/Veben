@@ -17,6 +17,7 @@
 - **Provider API tokens** (GitHub, Vercel, Sentry) are encrypted at rest with **AES-256-GCM** via WebCrypto PBKDF2 (`lib/connectors/credentials.ts`), keyed by `CREDENTIALS_ENCRYPTION_KEY` (32+ chars; must be identical across environments so stored tokens can be decrypted).
 - **Environment Variables:** managed in Vercel (encrypted at rest); `.env.example` documents placeholders only. `.env.local` and `.env.e2e` are git-ignored.
 - **Never log secrets:** logging/monitoring redacts fields matching `/token|secret|key/i` (`lib/monitoring.ts`).
+- **Service-role client:** `lib/supabase/admin.ts` creates a server-only Supabase admin client (gated on `SUPABASE_SERVICE_ROLE_KEY`, never imported from client code). It is used only to resolve a workspace owner's email for the Foundation-violation alert; when the key is absent the lookup (and therefore the alert) is skipped silently.
 
 ## 4. Threat Modeling (implemented mitigations)
 - **Injection Attacks:** Drizzle ORM parameterization + Zod validation prevents SQL injection.
