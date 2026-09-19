@@ -1,9 +1,9 @@
 # User Documentation — Veben
 
 ## 1. Getting Started
-1.  **Sign Up:** Use Email, Google, or GitHub.
-2.  **Create a Workspace:** Name your company/project.
-3.  **Connect Your Tools:** Link GitHub (to see commits), Vercel (to see deploys), and Sentry (to see errors).
+1.  **Sign Up:** Use email/password (confirm your email) or sign in with GitHub.
+2.  **Create a Workspace:** Give your workspace and first project a name.
+3.  **Connect Your Tools:** Link GitHub to see commits, Vercel to see deployments, and Sentry to see error groups. GitHub uses OAuth; Vercel and Sentry use an API token you paste into Settings.
 
 ## 2. The Core Workflow
 
@@ -11,30 +11,31 @@
 - Navigate to the "Blueprint" tab.
 - Write your product vision in plain English.
   *Example: "EzyDrive must work offline for drivers in Ghana. It should sync GPS routes when signal is available."*
+- Optionally add Foundation rules (non-negotiable constraints that alert on violations).
 - Click **"Lock Blueprint"**. This is your True North.
 
 ### Step 2: Watch the Trend
-- Every time your team pushes code, Veben automatically checks the commit messages and changed files against your Blueprint if the user approves it.
-- The **Drift Dashboard** shows a "Deviation Score" (0-100%).
+- Once a project is connected, Veben captures commits, deployments, and errors on a schedule (a daily check plus webhook triggers), then scores each against your Blueprint.
+- The **Drift Dashboard** shows a "Deviation Score" (0–100%).
 - Green = On Track. Amber = Minor Drift. Red = Major Drift.
 
 ### Step 3: Understand the "As-Built"
-- The **As-Built** view shows exactly what is running in production right now.
-- Compare it side-by-side with your Blueprint.
+- The **As-Built** view shows what is actually running in production: the latest commits, deployments, recent runtime errors, and captured snapshots.
+- Compare it with your Blueprint to see where the system has drifted.
 
 ### Step 4: Inspect a Deviation
 - If you see a Red Deviation, click **"Inspect"**.
-- Veben will show you:
-  1.  The original line of your Blueprint.
-  2.  The specific AI prompt or human conversation that led to the code change.
-  3.  The exact code that was written.
-  4.  The runtime error (if any) that resulted.
-- This allows you to debug *intent*, not just code.
+- Veben shows the causal chain: the Blueprint intent, the commit that deviated, the reason for the change, the deployment, and the runtime error (if any) that resulted.
+- Prompt/AI evidence is included only when reasoning was attached; otherwise it shows "No prompt evidence captured".
+- This lets you debug *intent*, not just code.
 
 ### Step 5: Formally Revise the Plan
 - If you decide to change direction, click **"Create Revision"**.
 - Write a reason: *"Pivoting from offline-first to real-time due to customer feedback."*
 - The old Blueprint is archived, and the new one becomes the True North.
+
+### Billing
+- The **Pricing** page shows the Free and Pro plans. Pro is available through Stripe (Checkout + a "Manage billing" dashboard page) once billing is enabled with test keys; customer support is via the Contact page.
 
 ## 3. Glossary of Terms (Quick Reference)
 - **Blueprint:** Your locked intent.

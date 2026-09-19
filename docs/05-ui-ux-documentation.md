@@ -45,7 +45,7 @@ The docs header is kept minimal: a quiet back control (`ChevronLeft`, aria-label
 ### Flow 2: Connecting the Stack
 - User navigates to "Connections".
 - Clicks "Connect GitHub" -> OAuth popup.
-- Clicks "Connect Vercel" -> OAuth popup.
+- Clicks "Connect Vercel" / "Connect Sentry" -> token dialog ("Test connection"), then webhook guide.
 - System tests connections and fetches initial state.
 
 ### Flow 3: Inspecting a Drift

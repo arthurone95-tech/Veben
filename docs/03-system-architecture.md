@@ -1,53 +1,47 @@
 # System Architecture Document — Veben
 
 ## 1. High-Level Overview
-Veben is a **monolithic web application** (for V1) structured with a clear separation of concerns. It acts as a "Switchboard" between the user's frontend, external APIs, and the database.
+Veben is a **monolithic Next.js web application** structured with clear separation of concerns. It acts as a "Switchboard" between the user's frontend, external APIs, and the database. Provider access is proxied server-side; provider tokens never reach the browser.
 
 ## 2. Architecture Diagram (Textual)
+```
 ┌─────────────────────────────────────────────────────┐
-│ Client Browser (Web App) │
-└───────────────────────┬─────────────────────────────┘
-│ HTTPS
-┌───────────────────────▼─────────────────────────────┐
-│ Next.js Application (Vercel) │
-│ ┌─────────────────┐ ┌──────────────────────────┐ │
-│ │ UI Components │ │ Server Actions / Routes │ │
-│ │ (React/Tailwind)│ │ (Business Logic Layer) │ │
-│ └─────────────────┘ └────────────┬─────────────┘ │
-│ │ │
-│ ┌──────────────────────▼──────────────┐ │
-│ │ Connector Orchestrator │ │
-│ └──────┬────────────┬─────────────────┘ │
-└─────────────────────┼────────────┼───────────────────┘
-│ │
-┌─────────────▼────┐ ┌────▼─────────────┐
-│ External APIs │ │ Inngest (Jobs) │
-│ (GitHub/Vercel/ │ │ (Async Workflows) │
-│ Sentry/OpenAI) │ └───────────────────┘
-└──────────────────┘ │
-│
-┌──────────────▼──────────────┐
-│ PostgreSQL (Supabase) │
-│ (Drizzle ORM + RLS) │
-└─────────────────────────────┘
+│                     Client Browser                  │
+└─────────────────────────┬───────────────────────────┘
+                          │ HTTPS
+┌─────────────────────────▼───────────────────────────┐
+│              Next.js Application (Vercel)           │
+│  ┌─────────────────────┐  ┌──────────────────────┐  │
+│  │  UI Components      │  │ Server Actions /     │  │
+│  │  (React/Tailwind)   │  │ Route Handlers       │  │
+│  └─────────────────────┘  │ (Business Logic)     │  │
+│                            └─────────┬────────────┘  │
+│  ┌─────────────────────────▼────────────┐           │
+│  │     Connector Orchestrator           │           │
+│  │  (lib/connectors, lib/engine)        │           │
+│  └─────────┬──────────────┬─────────────┘           │
+└────────────┼──────────────┼─────────────────────────┘
+             │              │
+┌───────────▼─────┐      ┌──▼──────────────────────┐
+│  External APIs  │      │  PostgreSQL (Supabase)  │
+│  (GitHub/Vercel/│      │  (Drizzle ORM; RLS +    │
+│   Sentry/NVIDIA)│      │   in-app owner checks)  │
+└─────────────────┘      └─────────────────────────┘
+```
+Scheduled/background work runs on Vercel Cron (`GET /api/cron`) and webhook route handlers; there is no separate worker/job system (Inngest is out of scope).
 
 ## 3. Data Flow (The Golden Path)
-1. **Set Intent:** User writes a Blueprint. Stored in DB.
-2. **Build:** User/Agent commits code to GitHub.
-3. **Trigger:** GitHub webhook hits Veben.
-4. **Async Processing:** Inngest job triggers:
-   - Fetches latest commit via GitHub Connector.
-   - Fetches latest deployment via Vercel Connector.
-   - Fetches errors via Sentry Connector.
-   - Calculates semantic Deviation (NVIDIA embeddings NIM comparison).
-   - Stores snapshot as "As-Built".
-5. **Alert:** If Deviation > threshold or Foundation violated, update dashboard in real-time (SSE/WebSockets fallback to polling).
-6. **Inspect:** User clicks "Inspect" on a deviation. Engine triggers a reverse graph-walk (trace) to link the runtime error back to the original prompt hash.
+1. **Set Intent:** User writes and locks a Blueprint (plus optional Foundation rules). Stored in DB.
+2. **Build:** User/Agent commits code to GitHub and deploys via Vercel.
+3. **Trigger:** GitHub / Vercel / Sentry webhooks hit Veben (signatures verified, recorded in the `webhook_events` ledger); the daily Vercel Cron also captures for connected projects.
+4. **Capture & Score:** The capture pipeline (`lib/engine/capture.ts`) fetches commits, deployments, and error groups through the connectors, computes a Deviation score (lexical, or embeddings-based when enabled) against the Blueprint, checks Foundation rules, and stores a snapshot as "As-Built".
+5. **Alert:** If Deviation exceeds a threshold or a Foundation rule is violated, the dashboards reflect it on the next load/refetch (drift/history/anomaly cards) — no real-time push channel.
+6. **Inspect:** User clicks "Inspect" on a deviation. The inspect engine builds a causal trace (Blueprint intent → commit evidence → reason → deployment → runtime error); prompt/AI reasoning is shown only when manually attached, otherwise "No prompt evidence captured".
 
 ## 4. Connector Architecture (Normalization Layer)
-Every Connector implements a common interface:
-- `authenticate(config)`
+Every connector (`lib/connectors/<provider>/index.ts`) implements a common contract (`lib/connectors/types.ts`):
+- `authenticate(config)` (OAuth for GitHub; token probing for Vercel/Sentry)
 - `fetchData(params)`
-- `normalize(rawData)` -> outputs a standard Zod-validated shape.
+- `normalize(rawData)` -> outputs a standard Zod-validated shape (`lib/connectors/schemas.ts`)
 
-This ensures the core logic never knows if it came from GitHub or GitLab.
+This ensures core logic never depends on which provider produced the data, so additional providers (e.g. GitLab/Bitbucket in a future phase) can be added without touching the engine.

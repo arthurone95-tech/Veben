@@ -1,79 +1,90 @@
 # Technical Documentation — Veben
 
-## 1. Core Stack (Approved for V1)
+## 1. Core Stack
 | Layer | Technology |
 | :--- | :--- |
-| **Frontend Framework** | Next.js 15 (App Router) |
-| **Language** | TypeScript (Strict mode) |
-| **Styling** | Tailwind CSS |
-| **UI Components** | shadcn/ui (Radix primitives) |
-| **Animations** | Framer Motion |
+| **Frontend Framework** | Next.js 15 (App Router, `next@15.5.25`, Turbopack) |
+| **Language** | TypeScript (strict mode) |
+| **Styling** | Tailwind CSS v4 |
+| **UI Components** | shadcn/ui on Base UI (`@base-ui/react`) |
+| **Animations** | CSS + `tw-animate-css` (no animation library) |
 | **Icons** | Lucide React |
 | **Charts** | Recharts |
-| **Backend Logic** | Next.js Server Actions + Route Handlers |
-| **Validation** | Zod (Enforced at the connector boundary) |
+| **Backend Logic** | Next.js Server Actions (`lib/actions/*`) + Route Handlers |
+| **Validation** | Zod (enforced at the connector boundary) |
 | **Database** | PostgreSQL (Supabase) |
 | **ORM / Query Builder** | Drizzle ORM |
-| **Authentication** | Supabase Auth (Email, Google, GitHub OAuth) |
-| **AI / LLM** | NVIDIA API (revision suggestions, P3 M4) + NVIDIA embeddings NIM (Deviation, P3 M5) |
-| **Background Jobs** | Inngest |
+| **Authentication** | Supabase Auth (Email/Password + GitHub OAuth) |
+| **AI / LLM** | NVIDIA API (revision suggestions) + NVIDIA embeddings NIM (Deviation scoring) — both env-gated, optional at runtime |
+| **Scheduled Jobs** | Vercel Cron (`/api/cron`) + native route handlers (Inngest is out of scope, superseded) |
 | **Hosting** | Vercel (Frontend/API) + Supabase (DB/Auth) |
-| **Monitoring (App)** | Sentry |
-| **Analytics (Product)** | PostHog |
-| **Payments** | Stripe (Future phase) |
-| **Email** | Resend (Future phase) |
-| **Testing Unit** | Vitest + React Testing Library |
+| **Monitoring (App)** | Sentry (DSN-gated; `@sentry/nextjs`) |
+| **Analytics (Product)** | PostHog (key-gated) |
+| **Payments** | Stripe (Checkout + Customer Portal + webhook sync) |
+| **Email** | Resend (utility + templates implemented; not yet wired to a flow) |
+| **Testing Unit** | Vitest + React Testing Library (jsdom) |
 | **Testing E2E** | Playwright |
-| **CI/CD** | GitHub Actions |
+| **CI/CD** | GitHub Actions (`.github/workflows/ci.yml`) |
 | **Package Manager** | pnpm |
 
-## 2. Folder Structure (V1)
+## 2. Folder Structure
+```
 veben/
 ├── app/
-│ ├── (auth)/ # Authentication routes
-│ ├── (dashboard)/ # Protected app routes
-│ │ ├── projects/
-│ │ ├── blueprint/
-│ │ └── inspect/
-│ ├── api/
-│ │ └── webhooks/ # GitHub/Inngest webhooks
-│ └── layout.tsx
+│   ├── (auth)/            # login, signup
+│   ├── (dashboard)/       # protected app routes:
+│   │   ├── projects/      # workspace + project management
+│   │   ├── blueprint/     # editor/, revisions/, diff/
+│   │   ├── drift/         # inspect/ — deviation dashboard + trace
+│   │   ├── as-built/      # snapshots/, deployments/, runtime-errors/, inspections/, recent-commits/
+│   │   ├── connections/   # GitHub / Vercel / Sentry connectors
+│   │   ├── history/       # immutable revision + inspection log
+│   │   └── settings/      # profile, workspace, projects, security, appearance, data privacy
+│   ├── api/
+│   │   ├── cron/          # Vercel Cron daily As-Built capture
+│   │   ├── stripe/webhook/
+│   │   ├── webhooks/      # github/, vercel/, sentry/
+│   │   └── connectors/github/oauth/   # + callback/
+│   ├── auth/callback/     # Supabase OAuth PKCE callback
+│   ├── docs/              # public docs site (/docs)
+│   └── (marketing)        # /, /pricing, /about, /contact, /blog, /security, /terms, /privacy, /cookies
 ├── components/
-│ ├── ui/ # shadcn/ui components
-│ └── shared/ # Custom components
+│   ├── ui/                # shadcn/ui (Base UI) primitives
+│   ├── shared/            # brand, theme, status banner, deviation badge, etc.
+│   ├── dashboard/         # page-level components
+│   └── landing/           # landing + auth/marketing components
 ├── lib/
-│ ├── db/ # Drizzle schemas & migrations
-│ ├── connectors/ # GitHub, Vercel, Sentry, OpenAI
-│ ├── ai/ # Prompt templates & SDK wrapper
-│ └── utils/ # Zod schemas, helpers
-├── jobs/ # Inngest function definitions
+│   ├── db/                # Drizzle schema (lib/db/schema.ts)
+│   ├── connectors/        # github/, vercel/, sentry/ + schemas, credentials, http
+│   ├── ai/                # NVIDIA revisions + embeddings (deviation) wrappers
+│   ├── actions/           # server actions (auth, billing, blueprint, connections, data, foundation, history, inspect, profile, projects, revisions, security, sync, workspaces)
+│   ├── engine/            # capture, inspect, deviation pipeline
+│   └── webhooks/          # signature verification + processing pipeline
+├── drizzle/               # migration files 0000-0006 + meta snapshots
+├── jobs/                  # empty (Inngest superseded; use route handlers + Vercel Cron)
 ├── tests/
-│ ├── unit/
-│ └── e2e/
+│   ├── unit/              # Vitest
+│   └── e2e/               # Playwright specs + support (mock server, seed data)
 ├── config/
-│ └── constants.ts # APP_NAME, thresholds, etc.
-└── .env.local # Environment variables
+│   └── constants.ts       # APP_NAME, deviation thresholds, plans
+└── .env.example           # documented environment variables
+```
 
-## 3. Critical Environment Variables
-Supabase
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
+## 3. Environment Variables
+All variables are documented in `.env.example` with usage notes.
 
-GitHub OAuth (for user login + API access)
-GITHUB_CLIENT_ID=
-GITHUB_CLIENT_SECRET=
-
-External APIs
-NVIDIA_EMBEDDING_API_KEY= (Deviation embeddings, P3 M5 — implemented; gated by DEVIATION_EMBEDDINGS_ENABLED + NVIDIA_EMBEDDING_* config)
-NVIDIA_REVISION_API_KEY= (revision suggestions, P3 M4)
-VERCEL_API_TOKEN=
-SENTRY_AUTH_TOKEN=
-
-Inngest
-INNGEST_EVENT_KEY=
-INNGEST_SIGNING_KEY=
-
-Optional (Phases 2+)
-STRIPE_SECRET_KEY=
-RESEND_API_KEY=
+- **Supabase:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- **Drizzle migrations:** `DATABASE_URL`
+- **GitHub OAuth** (user login + connector): `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
+- **Connector credential encryption** (AES-256-GCM): `CREDENTIALS_ENCRYPTION_KEY` (32+ chars, same in every environment)
+- **NVIDIA revisions:** `NVIDIA_REVISION_API_KEY` + `NVIDIA_REVISION_*` (serves a clean "unavailable" state when absent)
+- **NVIDIA embeddings (Deviation):** `DEVIATION_EMBEDDINGS_ENABLED=true` + `NVIDIA_EMBEDDING_API_KEY` + `NVIDIA_EMBEDDING_*`; lexical fallback when off
+- **External APIs:** `VERCEL_API_TOKEN`, `SENTRY_AUTH_TOKEN`
+- **Webhook secrets:** `GITHUB_WEBHOOK_SECRET`, `VERCEL_WEBHOOK_SECRET`, `SENTRY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`
+- **Cron:** `CRON_SECRET`
+- **PostHog:** `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` (analytics is inert without them)
+- **Sentry (own monitoring):** `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN`
+- **Stripe (billing):** `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE_ID`, `NEXT_PUBLIC_APP_URL`
+- **Resend (email):** `RESEND_API_KEY`, `RESEND_FROM_ADDRESS`, `RESEND_FROM_NAME`
+- **E2E:** `E2E_*` block in `.env.e2e` (dedicated Supabase project; the suite refuses to run otherwise)
+- ~~Inngest~~ (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`) — placeholders in `.env.example` only; Inngest is out of scope and the app never reads them.
