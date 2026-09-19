@@ -16,6 +16,7 @@ import { BrandLogo } from "@/components/shared/brand-logo";
 import { GitHubMark } from "@/components/shared/github-mark";
 import { Reveal } from "@/components/landing/reveal";
 import { MediaFrame } from "@/components/landing/media-frame";
+import { LandingMobileNav } from "@/components/landing/mobile-nav";
 import { APP_DESCRIPTION } from "@/config/constants";
 
 function VercelMark({ className }: { className?: string }) {
@@ -56,36 +57,6 @@ function YouTubeMark({ className }: { className?: string }) {
       className={className ?? "size-4"}
     >
       <path d="M21.6 7.2a3 3 0 0 0-2.1-2.1C17.7 4.6 12 4.6 12 4.6s-5.7 0-7.5.5a3 3 0 0 0-2.1 2.1C2 9 2 12 2 12s0 3 .4 4.8a3 3 0 0 0 2.1 2.1c1.8.5 7.5.5 7.5.5s5.7 0 7.5-.5a3 3 0 0 0 2.1-2.1c.4-1.8.4-4.8.4-4.8s0-3-.4-4.8ZM10 15.3V8.7l5.7 3.3-5.7 3.3Z" />
-    </svg>
-  );
-}
-
-function TikTokMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-      className={className ?? "size-4"}
-    >
-      <path d="M16.6 2h-3.3v13.6a2.9 2.9 0 1 1-2.1-2.8V9.4a6.2 6.2 0 1 0 5.4 6.2V8.9a7.9 7.9 0 0 0 4.6 1.5V7.1a4.6 4.6 0 0 1-4.6-4.6V2Z" />
-    </svg>
-  );
-}
-
-function InstagramMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      aria-hidden="true"
-      className={className ?? "size-4"}
-    >
-      <rect x="3" y="3" width="18" height="18" rx="5" />
-      <circle cx="12" cy="12" r="4.2" />
-      <circle cx="17.2" cy="6.8" r="1" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -181,16 +152,19 @@ export function LandingPage() {
             </a>
           </nav>
           <div className="flex items-center gap-2 md:gap-3">
-            <Button
-              variant="ghost"
-              nativeButton={false}
-              render={<a href="/login" />}
-            >
-              Sign in
-            </Button>
+            <div className="hidden md:block">
+              <Button
+                variant="ghost"
+                nativeButton={false}
+                render={<a href="/login" />}
+              >
+                Sign in
+              </Button>
+            </div>
             <Button nativeButton={false} render={<a href="/signup" />}>
               Get started
             </Button>
+            <LandingMobileNav />
           </div>
         </div>
       </header>
@@ -245,9 +219,8 @@ export function LandingPage() {
               <span className="flex items-center gap-2 grayscale opacity-70 transition-all duration-300 hover:opacity-100 hover:grayscale-0">
                 <SentryMark className="size-4 md:size-5" /> Sentry
               </span>
-              <span className="text-muted-foreground/80">OpenAI · NVIDIA</span>
+              <span className="text-muted-foreground/80">NVIDIA</span>
               <span className="text-muted-foreground/80">Supabase</span>
-              <span className="text-muted-foreground/80">Inngest</span>
             </div>
           </Reveal>
         </section>
@@ -631,7 +604,7 @@ export function LandingPage() {
             </p>
             <div className="flex items-center gap-4">
               <a
-                href="https://github.com/veben"
+                href="https://github.com/arthurone95-tech/Veben"
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Veben on GitHub"
@@ -640,31 +613,13 @@ export function LandingPage() {
                 <GitHubMark className="size-4" />
               </a>
               <a
-                href="https://www.youtube.com/@vebenhq"
+                href="https://youtube.com/@vebenhq"
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Veben on YouTube"
                 className="text-muted-foreground transition-colors hover:text-foreground"
               >
                 <YouTubeMark className="size-4" />
-              </a>
-              <a
-                href="https://www.tiktok.com/@veben"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Veben on TikTok"
-                className="text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <TikTokMark className="size-4" />
-              </a>
-              <a
-                href="https://www.instagram.com/veben"
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Veben on Instagram"
-                className="text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <InstagramMark className="size-4" />
               </a>
             </div>
           </div>

@@ -43,7 +43,9 @@ export function MediaFrame({
         {failed ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-6 text-center">
             <p className="text-xs font-medium tracking-wide text-[#e6a32f]">{label}</p>
-            <p className="max-w-xs text-xs text-white/45">{hint}</p>
+            <p className="max-w-xs text-xs text-white/45">
+              {process.env.NODE_ENV === "production" ? "Preview coming soon." : hint}
+            </p>
           </div>
         ) : kind === "image" ? (
           <Image
