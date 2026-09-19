@@ -279,6 +279,23 @@ export function BlueprintPage({
     editorRef.current?.format(recipe.command);
   }
 
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const tabs = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    );
+    const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (current === -1) return;
+    let next = current;
+    if (event.key === "ArrowRight") next = (current + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (current - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    tabs[next]?.focus();
+    setMode(VIEWS[next].id);
+  }
+
   async function handleLock() {
     setBusy(true);
     setBanner(null);
@@ -400,6 +417,7 @@ export function BlueprintPage({
                 <div
                   role="tablist"
                   aria-label="Editor view"
+                  onKeyDown={handleTabKeyDown}
                   className="flex items-center gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5"
                 >
                   {VIEWS.map((v) => (
@@ -407,7 +425,10 @@ export function BlueprintPage({
                       key={v.id}
                       type="button"
                       role="tab"
+                      id={`blueprint-tab-${v.id}`}
                       aria-selected={mode === v.id}
+                      aria-controls="blueprint-editor-panel"
+                      tabIndex={mode === v.id ? 0 : -1}
                       onClick={() => setMode(v.id)}
                       className={cn(
                         "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
@@ -429,7 +450,16 @@ export function BlueprintPage({
             )}
           </div>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent
+          className="space-y-3"
+          {...(blueprint?.isLocked && !editing
+            ? {}
+            : {
+                role: "tabpanel",
+                id: "blueprint-editor-panel",
+                "aria-labelledby": `blueprint-tab-${mode}`,
+              })}
+        >
           {editing && mode === "visual" && (
             <div className="flex flex-wrap gap-1">
               {TOOLBAR.map((t) => (

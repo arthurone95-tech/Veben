@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { AlertTriangleIcon, Loader2Icon } from "lucide-react";
+import { Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,23 @@ import { Label } from "@/components/ui/label";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { GitHubMark } from "@/components/shared/github-mark";
 import Link from "next/link";
+
+/** Translate provider errors into copy that is safe and useful to show users
+ *  (auth §6) instead of surfacing raw Supabase messages. */
+function friendlyAuthError(message: string): string {
+  const m = message.toLowerCase();
+  if (m.includes("invalid login credentials")) return "Incorrect email or password. Please try again.";
+  if (m.includes("email not confirmed")) return "Please confirm your email address before signing in.";
+  if (m.includes("user not found")) return "No account found for that email. Create an account instead.";
+  if (m.includes("already registered") || m.includes("already exists"))
+    return "An account already exists for that email. Sign in instead.";
+  if (m.includes("password should be at least") || m.includes("password is too short"))
+    return "Your password must be at least 8 characters.";
+  if (m.includes("invalid email")) return "Enter a valid email address.";
+  if (m.includes("rate limit") || m.includes("too many") || m.includes("for security purposes"))
+    return "Too many attempts. Please wait a moment and try again.";
+  return "Something went wrong. Please try again.";
+}
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
@@ -33,7 +50,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       if (mode === "login") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) {
-          setError(error.message);
+          setError(friendlyAuthError(error.message));
           return;
         }
         router.push("/projects");
@@ -41,7 +58,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       } else {
         const { data, error } = await supabase.auth.signUp({ email, password });
         if (error) {
-          setError(error.message);
+          setError(friendlyAuthError(error.message));
           return;
         }
         if (data.session) {
@@ -65,7 +82,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
     if (error) {
-      setError(error.message);
+      setError(friendlyAuthError(error.message));
       setGithubLoading(false);
     }
   }
@@ -85,10 +102,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <CardContent className="space-y-4">
         {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}
         {notice ? (
-          <StatusBanner tone="info">
-            <AlertTriangleIcon className="hidden" />
-            {notice}
-          </StatusBanner>
+          <StatusBanner tone="info">{notice}</StatusBanner>
         ) : null}
         {oauthError && !error ? (
           <StatusBanner tone="error">

@@ -15,7 +15,7 @@ export function StatusBanner({
     tone === "success" ? CheckCircle2Icon : tone === "warning" ? AlertTriangleIcon : CircleAlertIcon;
   return (
     <div
-      role={tone === "error" ? "alert" : tone === "success" ? "status" : undefined}
+      role={tone === "error" ? "alert" : tone === "success" || tone === "warning" || tone === "info" ? "status" : undefined}
       className={cn(
         "flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-sm",
         tone === "error" && "border-destructive/30 bg-destructive/10 text-destructive",

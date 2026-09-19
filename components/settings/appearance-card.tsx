@@ -37,6 +37,7 @@ export function AppearanceCard() {
               key={value}
               variant="ghost"
               size="sm"
+              aria-pressed={pref === value}
               className={`rounded-md px-3 py-1.5 text-sm ${pref === value ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground"}`}
               onClick={() => select(value)}
             >

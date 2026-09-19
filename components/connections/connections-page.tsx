@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CableIcon, PlugIcon, TriangleAlertIcon, Loader2Icon } from "lucide-react";
+import { ArrowUpRightIcon, CableIcon, PlugIcon, TriangleAlertIcon, Loader2Icon } from "lucide-react";
 import { revokeProviderAction, type ProviderStatus } from "@/lib/actions/connections";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -241,8 +241,12 @@ function GitHubCard({
                 <CableIcon />
                 Configure webhooks
               </Button>
-              <Button variant="outline" nativeButton={false} render={<a href="/drift" />}>
-                <CableIcon />
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={<a href={`/drift${workspaceId ? `?ws=${workspaceId}` : ""}`} />}
+              >
+                <ArrowUpRightIcon />
                 Open Drift
               </Button>
               <Button variant="destructive" onClick={onRevoke}>

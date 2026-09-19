@@ -19,9 +19,10 @@ export function DataPrivacyCard() {
   const [downloaded, setDownloaded] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  function handleOptOutChange(checked: boolean) {
-    setOptedOut(checked);
-    writeStoredOptOut(checked);
+  function handleAnalyticsChange(enabled: boolean) {
+    const nextOptedOut = !enabled;
+    setOptedOut(nextOptedOut);
+    writeStoredOptOut(nextOptedOut);
     setSaved(true);
   }
 
@@ -70,7 +71,7 @@ export function DataPrivacyCard() {
               anytime; it applies across your devices when signed in.
             </p>
           </div>
-          <Switch id="usage-analytics" checked={optedOut} onCheckedChange={handleOptOutChange} aria-label="Usage analytics" />
+          <Switch id="usage-analytics" checked={!optedOut} onCheckedChange={handleAnalyticsChange} aria-label="Usage analytics" />
         </div>
         <div className="flex items-center justify-between gap-4 border-t border-border pt-4">
           <div className="space-y-1">

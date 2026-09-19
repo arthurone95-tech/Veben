@@ -38,8 +38,13 @@ describe("DataPrivacyCard", () => {
     expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
   });
 
-  it("reflects the stored opt-out on first render", () => {
+  it("shows analytics disabled when an opt-out is stored", () => {
     writeStoredOptOut(true);
+    render(<DataPrivacyCard />);
+    expect(screen.getByRole("switch", { name: "Usage analytics" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("shows analytics enabled when no opt-out is stored", () => {
     render(<DataPrivacyCard />);
     expect(screen.getByRole("switch", { name: "Usage analytics" })).toHaveAttribute("aria-checked", "true");
   });

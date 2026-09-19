@@ -252,6 +252,9 @@ const EditableSurface = React.forwardRef<
     <div
       ref={elRef}
       contentEditable
+      role="textbox"
+      aria-multiline="true"
+      aria-label="Blueprint content"
       suppressContentEditableWarning
       data-testid={testId}
       data-placeholder={placeholder}

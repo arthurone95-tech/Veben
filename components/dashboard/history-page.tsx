@@ -316,37 +316,37 @@ function HistoryEventCard({
         return {
           label: "Revision",
           icon: TextCursorIcon,
-          color: "bg-blue-500 text-blue-100",
+          color: "bg-primary/15 text-primary",
         };
       case "inspection":
         return {
           label: "Inspection",
           icon: ShieldAlertIcon,
-          color: "bg-red-500 text-red-100",
+          color: "bg-muted text-muted-foreground",
         };
       case "deviation":
         return {
           label: "Deviation",
           icon: TrendingUpIcon,
-          color: "bg-amber-500 text-amber-100",
+          color: "bg-deviation/15 text-deviation",
         };
       case "foundation":
         return {
           label: "Foundation",
           icon: ShieldAlertIcon,
-          color: "bg-red-500 text-red-100",
+          color: "bg-destructive/15 text-destructive",
         };
       case "commit":
         return {
           label: "Commit",
           icon: GitCommitIcon,
-          color: "bg-green-500 text-green-100",
+          color: "bg-on-track/15 text-on-track",
         };
       default:
         return {
           label: "Event",
           icon: HistoryIcon,
-          color: "bg-gray-500 text-gray-100",
+          color: "bg-muted text-muted-foreground",
         };
       }
     };
@@ -367,6 +367,8 @@ function HistoryEventCard({
             onInspect(deviationId, event.id);
           }}
           disabled={!event.inspectionData}
+          aria-label="Open inspection"
+          title="Open inspection"
         >
           <SearchCheckIcon className="h-3 w-3" />
         </Button>
@@ -379,6 +381,8 @@ function HistoryEventCard({
             // Navigate to revision diff page
             onViewRevisionDiff(event.id);
           }}
+          aria-label="Open revision diff"
+          title="Open revision diff"
         >
           <ExternalLink className="h-3 w-3" />
         </Button>
