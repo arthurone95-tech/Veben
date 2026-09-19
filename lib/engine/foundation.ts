@@ -1,6 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { foundations, foundationViolations } from "@/lib/db/schema";
+import { foundations, foundationViolations, projects, workspaces } from "@/lib/db/schema";
+import { getUserEmailById } from "@/lib/supabase/admin";
+import { sendSystemAlertEmail } from "@/lib/email/templates";
+import { getAppUrl } from "@/lib/utils/app-url";
 
 export type FoundationMatchKind = "message" | "path";
 
@@ -191,8 +194,42 @@ export async function scanFoundationSafely(
 ): Promise<FoundationScanResult> {
   try {
     const result = await evaluateFoundationRules(projectId, commits, snapshotId);
+    if (result.violations > 0) {
+      await notifyOwnerOfNewViolations(projectId, result.violations);
+    }
     return { ok: true, violations: result.violations };
   } catch {
     return { ok: false, violations: 0 };
+  }
+}
+
+/** Resolve the workspace owner's email and send the alert; never throws. */
+async function notifyOwnerOfNewViolations(projectId: string, count: number) {
+  try {
+    const [project] = await db
+      .select({ workspaceId: projects.workspaceId, name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    if (!project) return;
+    const [workspace] = await db
+      .select({ ownerId: workspaces.ownerId })
+      .from(workspaces)
+      .where(eq(workspaces.id, project.workspaceId));
+    if (!workspace) return;
+    const email = await getUserEmailById(workspace.ownerId);
+    if (!email) return;
+    await sendSystemAlertEmail({
+      to: email,
+      title: "Foundation policy violation detected",
+      summary:
+        `${count} new Foundation violation${count === 1 ? "" : "s"} ` +
+        `detected for project "${project.name}". Recent commits matched one or ` +
+        `more of its Foundation rules. Review the committed intent so drift is ` +
+        `caught before it compounds.`,
+      actionUrl: `${getAppUrl()}/drift?project=${encodeURIComponent(projectId)}`,
+      actionLabel: "Review violations",
+    });
+  } catch {
+    // Alerting is best-effort and must never affect the scan result.
   }
 }

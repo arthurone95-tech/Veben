@@ -29,8 +29,21 @@ vi.mock("@/lib/db/schema", () => ({
   foundations: {},
   foundationViolations: {},
   projects: {},
+  workspaces: {},
   snapshots: {},
 }));
+vi.mock("@/lib/supabase/admin", () => ({
+  getUserEmailById: vi.fn(async () => "owner@example.com"),
+}));
+vi.mock("@/lib/email/templates", () => ({
+  sendSystemAlertEmail: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock("@/lib/utils/app-url", () => ({ getAppUrl: () => "https://veben.app" }));
+
+import {
+  sendSystemAlertEmail,
+} from "@/lib/email/templates";
+import { getUserEmailById } from "@/lib/supabase/admin";
 
 const ACTIVE_RULE = {
   id: "r1",
@@ -111,6 +124,11 @@ describe("evaluateFoundationRules", () => {
 });
 
 describe("scanFoundationSafely", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+  });
+
   it("swallows engine failures so callers are never blocked", async () => {
     dbMock.select.mockImplementationOnce(() => {
       throw new Error("db down");
@@ -118,5 +136,72 @@ describe("scanFoundationSafely", () => {
 
     const result = await scanFoundationSafely("p1", COMMITS);
     expect(result).toEqual({ ok: false, violations: 0 });
+    expect(sendSystemAlertEmail).not.toHaveBeenCalled();
+  });
+
+  it("emails the workspace owner when new violations are inserted", async () => {
+    selectQueue.push([ACTIVE_RULE]);
+    selectQueue.push([{ id: "v1" }]);
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+
+    expect(result).toEqual({ ok: true, violations: 1 });
+    expect(getUserEmailById).toHaveBeenCalledWith("u1");
+    expect(sendSystemAlertEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "owner@example.com",
+        title: "Foundation policy violation detected",
+        actionUrl: "https://veben.app/drift?project=p1",
+      }),
+    );
+  });
+
+  it("uses the singular summary for a single violation", async () => {
+    selectQueue.push([ACTIVE_RULE]);
+    selectQueue.push([{ id: "v1" }]);
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+
+    await scanFoundationSafely("p1", COMMITS);
+
+    expect(sendSystemAlertEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: expect.stringContaining("1 new Foundation violation"),
+      }),
+    );
+  });
+
+  it("does not email when nothing new was inserted", async () => {
+    selectQueue.push([ACTIVE_RULE]);
+    selectQueue.push([]);
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+    expect(result).toEqual({ ok: true, violations: 0 });
+    expect(sendSystemAlertEmail).not.toHaveBeenCalled();
+  });
+
+  it("stays silent and does not throw when the owner email is unavailable", async () => {
+    selectQueue.push([ACTIVE_RULE]);
+    selectQueue.push([{ id: "v1" }]);
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+    vi.mocked(getUserEmailById).mockResolvedValueOnce(null);
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+    expect(result).toEqual({ ok: true, violations: 1 });
+    expect(sendSystemAlertEmail).not.toHaveBeenCalled();
+  });
+
+  it("never lets an email failure affect the scan result", async () => {
+    selectQueue.push([ACTIVE_RULE]);
+    selectQueue.push([{ id: "v1" }]);
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+    vi.mocked(sendSystemAlertEmail).mockRejectedValueOnce(new Error("resend down"));
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+    expect(result).toEqual({ ok: true, violations: 1 });
   });
 });
