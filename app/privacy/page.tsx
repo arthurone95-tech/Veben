@@ -69,7 +69,7 @@ export default function PrivacyPage() {
           </p>
           <ul className="list-disc list-inside text-muted-foreground space-y-2">
             <li>Row Level Security (RLS) policies enforce workspace isolation</li>
-            <li>Access tokens for external services are encrypted at rest using pgcrypto/AES-256-GCM</li>
+            <li>Access tokens for external services are encrypted at rest with AES-256-GCM (WebCrypto) before storage</li>
             <li>All logging pipelines filter out fields matching /token|secret|key/i</li>
             <li>Environment variables managed securely in Vercel (encrypted at rest)</li>
             <li>JWT-based sessions via Supabase Auth with HTTP-only cookies</li>
@@ -133,8 +133,8 @@ export default function PrivacyPage() {
           <p>Last updated: September 2026</p>
           <p>
             If you have questions about this privacy policy, contact us at{" "}
-            <a href="mailto:privacy@veben.app" className="underline text-primary">
-              privacy@veben.app
+            <a href="mailto:vebenhq@gmail.com" className="underline text-primary">
+              vebenhq@gmail.com
             </a>
           </p>
         </div>

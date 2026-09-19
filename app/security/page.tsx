@@ -29,25 +29,30 @@ export default function SecurityPage() {
           <ul className="list-disc pl-5 text-muted-foreground space-y-2">
             <li>
               Supabase Auth manages authentication via JWT-based sessions with
-              HTTP-only cookies. Supported strategies include:
+              HTTP-only cookies, refreshed in the middleware. Supported strategies:
             </li>
             <ul className="list-inside text-muted-foreground text-sm mt-2 space-y-1">
-              <li>Email/password with magic link fallback</li>
-              <li>Google OAuth</li>
-              <li>GitHub OAuth</li>
+              <li>Email/password (with email confirmation)</li>
+              <li>GitHub OAuth (PKCE, via /auth/callback)</li>
             </ul>
           </ul>
 
-          <h3 className="text-xl font-medium mb-4">Authorization (RBAC)</h3>
+          <h3 className="text-xl font-medium mb-4">Authorization</h3>
           <ul className="list-disc pl-5 text-muted-foreground space-y-2">
-            <li>Roles are assigned per Workspace: Owner, Admin, Member, Viewer.</li>
             <li>
-              Row Level Security (RLS) at the PostgreSQL level strictly filters all
-              queries by workspace_id and user membership via auth.uid() joins.
+              Access is scoped to a single owner per workspace. Every query is
+              checked server-side against the authenticated user&apos;s owned
+              workspaces and projects.
             </li>
             <li>
-              API token scopes for GitHub connections request the minimum classic
-              OAuth scope required: &quot;repo&quot; for read-only private repository access.
+              Row Level Security (RLS) policies exist in the database as a
+              defense-in-depth layer; application code enforces the ownership
+              checks.
+            </li>
+            <li>
+              GitHub connections request the minimum OAuth scope required to read
+              public profile data and commits: &quot;read:user&quot;. The connector is
+              strictly read-only and never requests private-repo scopes.
             </li>
           </ul>
         </section>
@@ -59,7 +64,8 @@ export default function SecurityPage() {
           <ul className="list-disc pl-5 text-muted-foreground space-y-2">
             <li>
               Connector credentials (GitHub tokens, Vercel API keys, Sentry tokens)
-              are encrypted at rest using PostgreSQL pgcrypto with AES-256-GCM.
+              are encrypted at rest with AES-256-GCM (WebCrypto) before they are
+              stored.
             </li>
             <li>
               Environment variables are managed securely in Vercel, encrypted at
@@ -71,7 +77,7 @@ export default function SecurityPage() {
           <h3 className="text-xl font-medium mb-4">Webhook Security</h3>
           <ul className="list-disc pl-5 text-muted-foreground space-y-2">
             <li>
-              All incoming webhooks (GitHub, Vercel, Sentry, Inngest) require
+              All incoming webhooks (GitHub, Vercel, Sentry, Stripe) require
               signature verification using the provider&apos;s webhook secret before
               processing. Verification uses crypto.timingSafeEqual for constant-time
               comparison.
@@ -123,8 +129,8 @@ export default function SecurityPage() {
             For detailed information, see our full security documentation:
           </p>
           <div className="mt-4">
-            <Link href="/" className="underline text-primary hover:text-foreground font-medium">
-              docs/08-security-documentation.md
+            <Link href="/docs" className="underline text-primary hover:text-foreground font-medium">
+              View the full security documentation
             </Link>
           </div>
         </section>
