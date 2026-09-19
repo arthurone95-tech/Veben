@@ -33,8 +33,8 @@ test.describe("Revision journey", () => {
       page.getByText("Suggested revision loaded — review, then Lock Blueprint to apply."),
     ).toBeVisible();
 
-    await page.getByRole("tab", { name: "Raw" }).click();
-    await expect(page.getByPlaceholder("Write the True North as plain text or Markdown…")).toHaveValue(
+    await page.getByRole("tab", { name: "Visual" }).click();
+    await expect(page.getByRole("textbox", { name: "Blueprint content" })).toHaveText(
       seed.revisionSuggestion.content,
     );
 
@@ -44,6 +44,8 @@ test.describe("Revision journey", () => {
       page.getByText("Suggested revision loaded — review, then Lock Blueprint to apply."),
     ).toHaveCount(0);
     await expect(page.getByText("Locked Blueprint")).toBeVisible();
-    await expect(page.getByText("Revised per the drift review")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Revised per the drift review" }),
+    ).toHaveCount(0);
   });
 });

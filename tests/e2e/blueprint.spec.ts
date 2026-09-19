@@ -17,9 +17,9 @@ test.describe("Blueprint journey", () => {
     ).toBeVisible();
     await expect(page.getByText("Not locked")).toBeVisible();
 
-    // First lock creates version 1 (Raw editor).
-    await page.getByRole("tab", { name: "Raw" }).click();
-    const editor = page.getByPlaceholder("Write the True North as plain text or Markdown…");
+    // First lock creates version 1 (Visual WYSIWYG editor).
+    await page.getByRole("tab", { name: "Visual" }).click();
+    const editor = page.getByRole("textbox", { name: "Blueprint content" });
     await expect(editor).toBeVisible();
     await editor.fill(seed.blueprintContent);
     await page.getByRole("button", { name: "Lock Blueprint" }).click();
@@ -44,17 +44,17 @@ test.describe("Blueprint journey", () => {
       `/blueprint?ws=${wsId("plain")}&project=${projectId("blueprint")}`,
     );
     await page.getByRole("button", { name: "Edit" }).click();
-    // The editor opens on the Visual tab after unlocking; the Raw textarea
-    // only renders once that tab is selected.
-    await page.getByRole("tab", { name: "Raw" }).click();
-    const editorAfterUnlock = page.getByPlaceholder("Write the True North as plain text or Markdown…");
+    // The editor opens on the Visual tab after unlocking; the WYSIWYG surface
+    // renders once that tab is selected.
+    await page.getByRole("tab", { name: "Visual" }).click();
+    const editorAfterUnlock = page.getByRole("textbox", { name: "Blueprint content" });
     await expect(editorAfterUnlock).toBeVisible();
     // Wait for the unlocked editor to settle on the persisted content: filling
     // during the post-unlock re-render gets the input reset to the server value.
-    await expect(editorAfterUnlock).toHaveValue(seed.blueprintContent);
+    await expect(editorAfterUnlock).toHaveText(seed.blueprintContent);
     const revised = `${seed.blueprintContent} Revised for the E2E revision flow.`;
     await editorAfterUnlock.fill(revised);
-    await expect(editorAfterUnlock).toHaveValue(revised);
+    await expect(editorAfterUnlock).toHaveText(revised);
 
     await page.getByRole("button", { name: "Lock Blueprint" }).click();
     await expect(page.getByRole("heading", { name: "Create Revision" })).toBeVisible();
