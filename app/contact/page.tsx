@@ -1,11 +1,12 @@
-import { Button } from "@/components/ui/button";
 import { Metadata } from "next";
 import MarketingLayout from "@/components/layout/marketing-layout";
 
 export const metadata: Metadata = {
   title: "Contact - Veben",
-  description: "Veben Contact page. Get in touch with us.",
+  description: "Get in touch with the Veben team.",
 };
+
+const REPO_URL = "https://github.com/arthurone95-tech/Veben";
 
 export default function ContactPage() {
   return (
@@ -16,50 +17,55 @@ export default function ContactPage() {
         <section className="space-y-8">
           <h2 className="text-2xl font-semibold">Get in Touch</h2>
           <p className="text-muted-foreground max-w-2xl">
-            Have questions, feedback, or want to discuss a potential collaboration?
-            We&apos;d love to hear from you.
+            Have questions, feedback, or want to discuss a potential collaboration? We&apos;d love
+            to hear from you.
           </p>
         </section>
 
-        <section className="space-y-8">
-          <h2 className="text-2xl font-semibold">Message Us</h2>
-          <p className="text-muted-foreground">Direct message: hello@veben.app</p>
-          <form className="mt-6 space-y-6">
-            <div>
-              <label className="text-sm text-muted-foreground mb-2 block">Name</label>
-              <input
-                type="text"
-                className="w-full rounded-xl border border-border px-4 py-3 focus:ring-2 focus:ring-primary"
-                required
-              />
-            </div>
-            <div>
-              <label className="text-sm text-muted-foreground mb-2 block">Email</label>
-              <input
-                type="email"
-                className="w-full rounded-xl border border-border px-4 py-3 focus:ring-2 focus:ring-primary"
-                required
-              />
-            </div>
-            <div>
-              <label className="text-sm text-muted-foreground mb-2 block">Subject</label>
-              <input
-                type="text"
-                className="w-full rounded-xl border border-border px-4 py-3 focus:ring-2 focus:ring-primary"
-                required
-              />
-            </div>
-            <div>
-              <label className="text-sm text-muted-foreground mb-2 block">Message</label>
-              <textarea
-                className="w-full rounded-xl border border-border px-4 py-3 focus:ring-2 focus:ring-primary min-h-[200px]"
-                required
-              ></textarea>
-            </div>
-            <Button type="submit" className="w-full">
-              Send Message
-            </Button>
-          </form>
+        <section className="space-y-6">
+          <h2 className="text-2xl font-semibold">Email</h2>
+          <p className="text-muted-foreground max-w-2xl">
+            For general questions, feedback, and partnership enquiries, email us directly. We aim to
+            reply within a couple of business days.
+          </p>
+          <p>
+            <a
+              href="mailto:vebenhq@gmail.com"
+              className="font-medium text-primary underline underline-offset-4 hover:text-foreground"
+            >
+              vebenhq@gmail.com
+            </a>
+          </p>
+        </section>
+
+        <section className="space-y-6">
+          <h2 className="text-2xl font-semibold">Bugs and Feature Requests</h2>
+          <p className="text-muted-foreground max-w-2xl">
+            For bugs, technical issues, and feature suggestions, use our public GitHub tracker so
+            everything stays visible and searchable.
+          </p>
+          <ul className="space-y-2 text-muted-foreground">
+            <li>
+              <a
+                href={`${REPO_URL}/issues`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary underline underline-offset-4 hover:text-foreground"
+              >
+                Open an issue
+              </a>
+            </li>
+            <li>
+              <a
+                href={`${REPO_URL}/discussions`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary underline underline-offset-4 hover:text-foreground"
+              >
+                Join the discussions
+              </a>
+            </li>
+          </ul>
         </section>
       </div>
     </MarketingLayout>

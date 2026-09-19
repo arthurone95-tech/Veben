@@ -46,8 +46,8 @@ export default function AboutPage() {
             Have questions or want to learn more? We&apos;d love to hear from you.
           </p>
           <div className="mt-4">
-            <a href="mailto:hello@veben.app" className="text-primary hover:text-primary/80">
-              hello@veben.app
+            <a href="mailto:vebenhq@gmail.com" className="text-primary hover:text-primary/80">
+              vebenhq@gmail.com
             </a>
           </div>
         </section>
