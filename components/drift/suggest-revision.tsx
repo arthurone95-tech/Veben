@@ -39,6 +39,7 @@ const THEMED_SCROLL_AREA =
  */
 export function SuggestRevision({ projectId }: { projectId: string }) {
   const router = useRouter();
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [generating, setGenerating] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [suggestion, setSuggestion] = React.useState<RevisionSuggestion | null>(null);
@@ -77,6 +78,7 @@ export function SuggestRevision({ projectId }: { projectId: string }) {
   return (
     <>
       <Button
+        ref={triggerRef}
         variant="secondary"
         className="w-full"
         onClick={handleSuggest}
@@ -87,7 +89,10 @@ export function SuggestRevision({ projectId }: { projectId: string }) {
       </Button>
 
       <Dialog open={open} onOpenChange={(o) => !o && !generating && setOpen(false)}>
-        <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col gap-0 p-0 sm:max-w-2xl">
+        <DialogContent
+          finalFocus={triggerRef}
+          className="flex max-h-[85vh] max-w-2xl flex-col gap-0 p-0 sm:max-w-2xl"
+        >
           <DialogHeader className="px-6 pb-2 pt-6">
             <DialogTitle>Suggested revision</DialogTitle>
             <DialogDescription>
