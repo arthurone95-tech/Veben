@@ -53,7 +53,7 @@ describe("FoundationRulesCard", () => {
     render(<FoundationRulesCard projectId="p1" />);
     await screen.findByText(RULE.rule);
 
-    fireEvent.click(screen.getByRole("button", { name: /pause rule/i }));
+    fireEvent.click(screen.getByRole("switch", { name: /pause rule/i }));
 
     await waitFor(() => expect(actions.toggleFoundationRuleAction).toHaveBeenCalledWith("r1", false));
   });

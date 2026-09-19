@@ -75,13 +75,25 @@ export function RevisionLogCard({
                         type="button"
                         onClick={() => openDiff(r.id)}
                         title={r.reason}
-                        className="block w-full truncate text-left underline-offset-2 hover:text-foreground hover:underline"
+                        className="block w-full cursor-pointer truncate text-left underline-offset-2 hover:text-foreground hover:underline"
                       >
                         {r.reason}
                       </button>
                     </TableCell>
-                    <TableCell className="truncate text-muted-foreground">
-                      {new Date(r.createdAt).toLocaleString()}
+                    <TableCell className="whitespace-nowrap text-xs leading-tight text-muted-foreground">
+                      <span className="block">
+                        {new Date(r.createdAt).toLocaleDateString(undefined, {
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                        })}
+                      </span>
+                      <span className="block">
+                        {new Date(r.createdAt).toLocaleTimeString(undefined, {
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
+                      </span>
                     </TableCell>
                     <TableCell className="text-right">
                       <Button size="sm" variant="ghost" onClick={() => openDiff(r.id)}>

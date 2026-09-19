@@ -24,9 +24,9 @@ test.describe("Foundation journey", () => {
     await expect(page.getByText("Active")).toBeVisible();
 
     // Pause then re-activate.
-    await page.getByRole("button", { name: `Pause rule ${seed.foundationRule}` }).click();
+    await page.getByRole("switch", { name: `Pause rule ${seed.foundationRule}` }).click();
     await expect(page.getByText("Paused")).toBeVisible();
-    await page.getByRole("button", { name: `Activate rule ${seed.foundationRule}` }).click();
+    await page.getByRole("switch", { name: `Activate rule ${seed.foundationRule}` }).click();
     await expect(page.getByText("Active")).toBeVisible();
 
     // Sync the foundation repo, which breaches the rule.

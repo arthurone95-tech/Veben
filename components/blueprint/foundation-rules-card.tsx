@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { PlusIcon, Loader2Icon, ShieldAlertIcon, PowerIcon, Trash2Icon } from "lucide-react";
+import { PlusIcon, Loader2Icon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
 import {
   addFoundationRuleAction,
   deleteFoundationRuleAction,
@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -161,19 +162,17 @@ export function FoundationRulesCard({ projectId }: { projectId: string }) {
                   aria-hidden
                 />
                 <span className="min-w-0 flex-1 truncate text-sm">{rule.rule}</span>
-                <Badge variant={rule.isActive ? "default" : "secondary"}>
+                <Badge variant={rule.isActive ? "outline" : "secondary"} className="cursor-default">
                   {rule.isActive ? "Active" : "Paused"}
                 </Badge>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-pressed={rule.isActive}
-                  aria-label={`${rule.isActive ? "Pause" : "Activate"} rule ${rule.rule}`}
-                  onClick={() => handleToggle(rule.id, rule.isActive)}
+                <Switch
+                  checked={rule.isActive}
+                  onCheckedChange={() => handleToggle(rule.id, rule.isActive)}
                   disabled={busyRuleId === rule.id}
-                >
-                  {busyRuleId === rule.id ? <Loader2Icon className="animate-spin" /> : <PowerIcon />}
-                </Button>
+                  aria-label={`${rule.isActive ? "Pause" : "Activate"} rule ${rule.rule}`}
+                  title={`${rule.isActive ? "Pause" : "Activate"} rule`}
+                  className="pointer-events-auto"
+                />
                 <Button
                   size="icon-sm"
                   variant="ghost"
