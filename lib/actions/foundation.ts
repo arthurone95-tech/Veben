@@ -3,7 +3,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { foundations, foundationViolations } from "@/lib/db/schema";
+import { commits, foundations, foundationViolations } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { trackEvent } from "@/lib/analytics/server";
@@ -24,6 +24,72 @@ export interface FoundationRulesView {
 type FoundationErrorCode = "unauthorized" | "invalid" | "not_found";
 
 type FoundationResult = { ok: true } | { ok: false; code: FoundationErrorCode; error: string };
+
+/** One open Foundation violation as rendered by the dedicated list page. */
+export interface FoundationViolationListRow {
+  id: string;
+  rule: string;
+  verdict: string;
+  method: string;
+  summary: string;
+  matchedFiles: string[];
+  commitSha: string | null;
+  commitMessage: string | null;
+  createdAt: string;
+}
+
+/**
+ * Dedicated Foundation Violations page: every open violation for the project,
+ * uncapped. Project-scoped and authorized exactly like the dashboard read, so
+ * changing the project id in the URL can never surface another project's rows.
+ */
+export async function getFoundationViolationsPageAction(
+  projectId: string,
+): Promise<FoundationViolationListRow[]> {
+  const userId = await requireUserId();
+  const access = await getProjectWithAccess(userId, projectId);
+  if (!access) return [];
+
+  const rows = await db
+    .select({
+      id: foundationViolations.id,
+      rule: foundationViolations.rule,
+      verdict: foundationViolations.verdict,
+      method: foundationViolations.method,
+      summary: foundationViolations.summary,
+      matchedFiles: foundationViolations.matchedFiles,
+      commitSha: foundationViolations.commitSha,
+      commitMessage: commits.message,
+      createdAt: foundationViolations.createdAt,
+    })
+    .from(foundationViolations)
+    .leftJoin(
+      commits,
+      and(
+        eq(commits.sha, foundationViolations.commitSha),
+        eq(commits.projectId, foundationViolations.projectId),
+      ),
+    )
+    .where(
+      and(
+        eq(foundationViolations.projectId, projectId),
+        eq(foundationViolations.status, "open"),
+      ),
+    )
+    .orderBy(desc(foundationViolations.createdAt));
+
+  return rows.map((r) => ({
+    id: r.id,
+    rule: r.rule,
+    verdict: r.verdict,
+    method: r.method,
+    summary: r.summary ?? "",
+    matchedFiles: Array.isArray(r.matchedFiles) ? (r.matchedFiles as string[]) : [],
+    commitSha: r.commitSha || null,
+    commitMessage: r.commitMessage || null,
+    createdAt: r.createdAt.toISOString(),
+  }));
+}
 
 /** Blueprint page: rule list + open violation count (docs/16 §2). */
 export async function getFoundationRulesAction(projectId: string): Promise<FoundationRulesView> {
@@ -121,5 +187,6 @@ export async function deleteFoundationRuleAction(ruleId: string): Promise<Founda
 function revalidatePaths() {
   revalidatePath("/blueprint");
   revalidatePath("/drift");
+  revalidatePath("/drift/foundation-violations");
   revalidatePath("/as-built");
 }

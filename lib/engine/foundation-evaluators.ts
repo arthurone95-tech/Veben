@@ -1,0 +1,657 @@
+/**
+ * Deterministic Foundation evaluators (Phase 3 Foundation replacement).
+ *
+ * Foundation rules are natural-language, non-negotiable constraints
+ * ("never commit api keys", "the project must use TypeScript only"). Each
+ * commit is evaluated against them from the concrete signals Veben already
+ * holds — the commit message, the changed-file paths (plus their extensions)
+ * and, when the sync/capture already fetched it (docs/07; Inspect reuses the
+ * same endpoint), the bounded per-file diff excerpt of that commit. Veben
+ * never fetches or stores full code contents (docs/08 §5), so only the capped
+ * diff excerpt already in hand (`PATCH_CAP_PER_FILE`) may inform a content
+ * signal; it is threaded in memory on the commit and never persisted.
+ *
+ * Evaluators govern a closed, documented vocabulary. A rule is mapped to the
+ * evaluators whose intent it expresses, and each evaluator reasons only about
+ * its own vocabulary. Arbitrary rule words are never repurposed into
+ * substring matchers — the false-positive class that made the old engine flag
+ * unrelated commits (docs/14 #65).
+ *
+ * Verdict semantics are strictly deterministic-first:
+ *   satisfied     — the signals positively show the rule was honored
+ *   violated      — the signals positively show the rule was breached
+ *   insufficient  — the signals cannot support either call; never a fake verdict
+ *
+ * When a rule maps to the vocabulary, the verdict is determined here without
+ * any model. Unmappable rules (and ambiguous signals) fall through to
+ * "insufficient", where the optional NVIDIA layer (lib/ai/foundation.ts) may
+ * refine the call — never the reverse.
+ */
+
+export type FoundationVerdict = "satisfied" | "violated" | "insufficient";
+export type FoundationMethod = "deterministic" | "ai";
+
+/** Minimal commit shape the evaluators can read off. */
+export interface ScannableCommit {
+  sha: string;
+  message: string;
+  changedFiles?: string[] | null;
+  /**
+   * Bounded, already-fetched evidence: per-file diff excerpt (capped to
+   * PATCH_CAP_PER_FILE) for the files of this commit whose GitHub detail was
+   * fetched during sync/capture. Missing entries / null mean "no diff
+   * evidence" and evaluators fall back to metadata-only reasoning.
+   */
+  changedFileDiffs?: Record<string, string | null> | null;
+}
+
+export interface RuleEvidenceCommit {
+  sha: string;
+  message: string;
+  changedFiles: string[];
+}
+
+/** Supportable, human-verifiable evidence attached to a rule result. */
+export interface RuleEvidence {
+  /** Which evaluator produced the result ("none" when no vocabulary matched). */
+  evaluator: string;
+  /** One-paragraph explanation of the verdict on the concrete evidence. */
+  summary: string;
+  /** The commits whose signals motivated the verdict (messages + files). */
+  commits: RuleEvidenceCommit[];
+  /** Files that concretely support a violation (empty for satisfied/insufficient). */
+  matchedFiles: string[];
+  /** Offending commit for "violated" results ("", otherwise). */
+  commitSha: string;
+}
+
+export interface RuleResult {
+  foundationId: string;
+  rule: string;
+  verdict: FoundationVerdict;
+  method: FoundationMethod;
+  summary: string;
+  evidence: RuleEvidence;
+}
+
+export function extensionOf(path: string): string {
+  const base = (path.split("/").pop() ?? path).toLowerCase();
+  const i = base.lastIndexOf(".");
+  if (i <= 0) return ""; // dotfiles (.env) have no extension on this contract
+  return base.slice(i + 1);
+}
+
+// ---------------------------------------------------------------------------
+// Technology vocabulary (code languages).
+// ---------------------------------------------------------------------------
+
+export type TechnologyId =
+  | "typescript"
+  | "javascript"
+  | "python"
+  | "go"
+  | "rust"
+  | "java"
+  | "csharp"
+  | "cpp"
+  | "c"
+  | "ruby"
+  | "php"
+  | "swift"
+  | "kotlin"
+  | "dart"
+  | "elixir"
+  | "scala"
+  | "haskell"
+  | "lua"
+  | "r"
+  | "shell"
+  | "sql";
+
+const TECH_EXTENSIONS: Record<TechnologyId, string[]> = {
+  typescript: ["ts", "tsx"],
+  javascript: ["js", "jsx", "mjs", "cjs"],
+  python: ["py", "pyw"],
+  go: ["go"],
+  rust: ["rs"],
+  java: ["java"],
+  csharp: ["cs"],
+  cpp: ["cpp", "hpp", "cc", "cxx"],
+  c: ["c", "h"],
+  ruby: ["rb"],
+  php: ["php"],
+  swift: ["swift"],
+  kotlin: ["kt", "kts"],
+  dart: ["dart"],
+  elixir: ["ex", "exs"],
+  scala: ["scala", "sc"],
+  haskell: ["hs"],
+  lua: ["lua"],
+  r: ["r", "rmd"],
+  shell: ["sh", "bash", "zsh", "fish"],
+  sql: ["sql"],
+};
+
+/** Technology mentions Veben recognizes in rule text (closed set). */
+const TECH_ALIASES: Array<{ phrases: string[]; id: TechnologyId }> = [
+  { phrases: ["typescript", "ts"], id: "typescript" },
+  { phrases: ["javascript", "js", "ecmascript", "node", "nodejs"], id: "javascript" },
+  { phrases: ["python", "py"], id: "python" },
+  { phrases: ["go", "golang"], id: "go" },
+  { phrases: ["rust"], id: "rust" },
+  { phrases: ["java"], id: "java" },
+  { phrases: ["csharp", "c#", "c sharp", ".net", "dotnet"], id: "csharp" },
+  { phrases: ["cpp", "c++", "c plus plus"], id: "cpp" },
+  { phrases: ["c"], id: "c" },
+  { phrases: ["ruby"], id: "ruby" },
+  { phrases: ["php"], id: "php" },
+  { phrases: ["swift"], id: "swift" },
+  { phrases: ["kotlin"], id: "kotlin" },
+  { phrases: ["dart"], id: "dart" },
+  { phrases: ["elixir"], id: "elixir" },
+  { phrases: ["scala"], id: "scala" },
+  { phrases: ["haskell"], id: "haskell" },
+  { phrases: ["lua"], id: "lua" },
+  { phrases: ["r"], id: "r" },
+  { phrases: ["shell", "bash", "zsh"], id: "shell" },
+  { phrases: ["sql"], id: "sql" },
+];
+
+// ---------------------------------------------------------------------------
+// Binary artifact vocabulary (for "no binary / documents / archives" intents).
+// ---------------------------------------------------------------------------
+
+export type BinaryKind = "archive" | "document" | "image" | "media" | "executable" | "other";
+
+const BINARY_EXTENSIONS: Record<BinaryKind, string[]> = {
+  archive: ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar", "war"],
+  document: ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf", "odt", "ods", "odp"],
+  image: ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "svg", "tiff"],
+  media: ["mp3", "mp4", "wav", "mov", "avi", "mkv", "ogg", "flac", "webm"],
+  executable: ["exe", "dll", "so", "dylib", "class", "bin", "apk", "deb", "rpm", "msi", "wasm", "elf"],
+  other: ["asar", "dmg", "iso"],
+};
+
+const BINARY_PHRASES: Array<{ phrases: string[]; kinds: BinaryKind[] }> = [
+  { phrases: ["binary", "binaries"], kinds: ["archive", "document", "image", "media", "executable", "other"] },
+  { phrases: ["archive", "archives", "zip", "compressed"], kinds: ["archive"] },
+  { phrases: ["document", "documents"], kinds: ["document"] },
+  { phrases: ["image", "images", "picture", "pictures", "photo", "photos"], kinds: ["image"] },
+  { phrases: ["media", "video", "audio", "movie", "music"], kinds: ["media"] },
+  { phrases: ["executable", "executables"], kinds: ["executable"] },
+];
+
+/** Files that legitimately accompany any codebase (config, markup, data). */
+const NEUTRAL_EXTENSIONS = new Set([
+  "json", "jsonc", "yaml", "yml", "toml", "ini", "conf", "cfg", "xml", "yaml.lock",
+  "md", "markdown", "mdx", "txt", "rtf", "csv", "tsv",
+  "html", "htm", "css", "scss", "sass", "less",
+  "lock", "gitignore", "dockerignore", "editorconfig", "prettierrc", "eslintrc",
+  "mustache", "hbs", "pug", "twig", "graphql",
+]);
+
+interface FileClass {
+  technology?: TechnologyId;
+  binaryKind?: BinaryKind;
+  neutral?: boolean;
+}
+
+function classifyFile(path: string): FileClass {
+  const ext = extensionOf(path);
+  for (const id of Object.keys(TECH_EXTENSIONS) as TechnologyId[]) {
+    if (TECH_EXTENSIONS[id].includes(ext)) return { technology: id };
+  }
+  for (const kind of Object.keys(BINARY_EXTENSIONS) as BinaryKind[]) {
+    if (BINARY_EXTENSIONS[kind].includes(ext)) return { binaryKind: kind };
+  }
+  if (NEUTRAL_EXTENSIONS.has(ext)) return { neutral: true };
+  return { neutral: true }; // unknown extensions are treated as not decidable
+}
+
+// ---------------------------------------------------------------------------
+// Secret / credential vocabulary.
+//
+// Commit messages are never used to prove a secret was committed; a mention is
+// not a breach (docs/14 #65). A file path is a weaker signal still — it narrows
+// where to look, it does not by itself establish a credential (docs/14 #67).
+// ---------------------------------------------------------------------------
+
+/** Path-segment prefixes that look like committed credentials. Conservative. */
+const SECRET_PREFIXES = [
+  "apikey",
+  "apikeys",
+  "secret",
+  "secrets",
+  "credential",
+  "credentials",
+  "password",
+  "passwd",
+  "privatekey",
+  "privkey",
+  "accesstoken",
+  "refreshtoken",
+  "authtoken",
+  "apitoken",
+  "oauth",
+  "netrc",
+  "git-credentials",
+  "dotenv",
+];
+
+/** Segments/basenames that show a file is a template, not a real credential. */
+const TEMPLATE_MARKERS = ["example", "sample", "template", "fixture", "stub", "mock"];
+
+const SECRET_PHRASES = [
+  "api key",
+  "api keys",
+  "apikey",
+  "apikeys",
+  "api-key",
+  "api-keys",
+  "secret",
+  "secrets",
+  "credential",
+  "credentials",
+  "password",
+  "passwd",
+  "token",
+  "tokens",
+  "hardcoded credential",
+  "env file",
+  ".env",
+  "dotenv",
+];
+
+function isEnvFile(basename: string): boolean {
+  return basename === ".env" || /^\.env\.[a-z0-9.-]+$/.test(basename);
+}
+
+function isTemplateLikePath(parts: string[]): boolean {
+  const haystack = parts.join(" ").toLowerCase();
+  return TEMPLATE_MARKERS.some((m) => haystack.includes(m));
+}
+
+// ---------------------------------------------------------------------------
+// Bounded diff evidence.
+//
+// sync/capture already fetches each commit's changed files from
+// `fetchGitHubCommitDetail` (the same endpoint Inspect's Code node uses). The
+// per-file patch is capped with this exact limit (matching lib/engine/trace.ts
+// PATCH_CAP_PER_FILE) before it is handed to the evaluators, kept in memory,
+// and never persisted or logged with its content.
+// ---------------------------------------------------------------------------
+
+export const PATCH_CAP_PER_FILE = 1024;
+
+export function capPatchPerFile(patch: string | null | undefined): string | null {
+  if (!patch) return null;
+  return patch.length > PATCH_CAP_PER_FILE ? patch.slice(0, PATCH_CAP_PER_FILE) : patch;
+}
+
+/**
+ * True when a diff contains an added credential-style line (e.g.
+ * `+API_KEY=...`, `+client_secret: ...`, `+GITHUB_TOKEN=...`). Only lines
+ * that add a value are considered (`+` prefix, not the `+++ b/...` header);
+ * a key name with no value is ignored. The name must be an actual credential
+ * name (never a bare "key", so i18n keys like `key: "Save"` are safe), and
+ * the value characters are never returned — only a boolean.
+ *
+ * `DATABASE_URL` is included because a connection string almost always embeds a
+ * password, which makes it a credential in substance even though its name reads
+ * as configuration (docs/14 #71). Only that one connection variable was added;
+ * a speculative list of similar names was deliberately not (docs/14 #71).
+ */
+function isCredentialKeyName(name: string): boolean {
+  return /(?:^|[-_.])(?:api[-_.]?key|apikey|client[-_.]?secret|secret|password|passwd|credential|database[-_.]?url|access[-_.]?token|refresh[-_.]?token|auth[-_.]?token|token|private[-_.]?key|privkey|oauth)(?:[-_.]|$)/i.test(
+    name,
+  );
+}
+
+export function hasCredentialAssignmentInDiff(patch: string): boolean {
+  for (const line of patch.split("\n")) {
+    const trimmed = line.trimStart();
+    if (!trimmed.startsWith("+") || trimmed.startsWith("+++")) continue;
+    const body = trimmed.slice(1);
+    const match = body.match(/^\s*"?([A-Za-z0-9._-]+)"?\s*[:=]\s*"?\S+/);
+    if (match && isCredentialKeyName(match[1])) return true;
+  }
+  return false;
+}
+
+/**
+ * Credential evidence for one changed file. A file name is never proof that a
+ * credential exists: the only signal that satisfies "don't commit real
+ * credentials" with examined evidence is a credential assignment actually
+ * present in the (already capped) diff. Banishing `.env` paths outright is a
+ * file/path policy, not a credential finding, so it must not be smuggled in
+ * here (docs/14 #67).
+ */
+function secretEvidenceForFile(file: string, diff?: string | null): { hit: boolean; ambiguous: boolean } {
+  const parts = file.toLowerCase().split("/");
+  const basename = parts[parts.length - 1] ?? "";
+  const ext = extensionOf(file);
+  if (ext === "pem" || ext === "key") return { hit: true, ambiguous: false };
+  // A template/example path documents a value rather than committing one, so
+  // it is exempt whatever its contents are. This is checked before the `.env`
+  // and path heuristics so `config/example/.env` and `.env.example` are covered.
+  if (isTemplateLikePath(parts)) return { hit: false, ambiguous: false };
+
+  let ambiguous = false;
+  for (const part of parts) {
+    const bare = part.replace(/[-_]/g, "");
+    if (SECRET_PREFIXES.some((p) => bare.startsWith(p))) {
+      const cls = classifyFile(file);
+      if (cls.technology) ambiguous = true; // could be code *about* secrets
+      else return { hit: true, ambiguous: false };
+    }
+  }
+  // An `.env`/`.env.*` basename carries no credential evidence of its own, so it
+  // is never a finding on the strength of its name. It is still examined: only
+  // the diff can establish that a real credential was committed. Placed after
+  // the path-segment scan so `secrets/.env` still matches on its directory.
+  if (isEnvFile(basename)) {
+    if (diff && hasCredentialAssignmentInDiff(diff)) return { hit: true, ambiguous: false };
+    return { hit: false, ambiguous: false };
+  }
+  // A credential assignment in the (already capped) diff is a positive breach
+  // signal that file names alone cannot see: "test-secret.txt" containing
+  // "+API_KEY=..." (docs/14 #66). The value is never echoed into a summary.
+  if (diff && hasCredentialAssignmentInDiff(diff)) return { hit: true, ambiguous: false };
+  if (ambiguous) return { hit: false, ambiguous: true };
+  return { hit: false, ambiguous: false };
+}
+
+// ---------------------------------------------------------------------------
+// Rule intent parsing.
+// ---------------------------------------------------------------------------
+
+export interface EvaluatorIntent {
+  kind: "technology_allowlist" | "technology_denylist" | "binary_denylist" | "extension_denylist" | "secret_denylist" | "message_rule";
+  allowedTechnologies: TechnologyId[];
+  deniedTechnologies: TechnologyId[];
+  binaryKinds: BinaryKind[];
+  extensions: string[];
+}
+
+function ruleTokens(rule: string): string[] {
+  return rule
+    .toLowerCase()
+    .split(/[^a-z0-9+#.]+/)
+    .filter(Boolean);
+}
+
+function textOf(tokens: string[]): string {
+  return ` ${tokens.join(" ")} `;
+}
+
+function hasPhrase(lower: string, phrases: string[]): boolean {
+  return phrases.some((p) => lower.includes(p));
+}
+
+const ONLY_RESTRICTION = /(?:\s|^)(?:only|exclusively|solely|purely)(?:\s|$)/;
+const FORBID_RESTRICTION =
+  /(?:\s|^)(?:no|never|avoid|without)(?:\s|$)|(?:\s|^)(?:do|does|did)\s+not(?:\s|$)|(?:\s|^)(?:must|shall|should|can|could|will|would)\s+not(?:\s|$)|(?:\s|^)don'?t(?:\s|$)|(?:\s|^)ban(?:ning)?(?:\s|$)|forbid|prohibit|disallow|\bnot use\b|\bnot allowed\b/;
+const MUST_USE_RESTRICTION =
+  /(?:must|should|has to|have to)\s+(?:use|be|be written|be built)|written in|written with|written using|built in|developed in|using\s+\w+\s+for/;
+
+export function parseRuleIntents(rule: string): EvaluatorIntent[] {
+  const lower = rule.toLowerCase();
+  const tokens = ruleTokens(rule);
+  const text = textOf(tokens);
+
+  const intents: EvaluatorIntent[] = [];
+
+  // Technology mentions.
+  const mentioned = new Set<TechnologyId>();
+  for (const alias of TECH_ALIASES) {
+    for (const phrase of alias.phrases) {
+      if (phrase.includes(" ") ? text.includes(` ${phrase} `) : tokens.includes(phrase)) {
+        mentioned.add(alias.id);
+        break;
+      }
+    }
+  }
+
+  const hasOnly = ONLY_RESTRICTION.test(lower);
+  const hasForbid = FORBID_RESTRICTION.test(text);
+  const hasMustUse = MUST_USE_RESTRICTION.test(lower);
+
+  if (mentioned.size > 0) {
+    if (hasOnly) {
+      intents.push({ kind: "technology_allowlist", deniedTechnologies: [], binaryKinds: [], extensions: [], allowedTechnologies: [...mentioned] });
+    } else if (hasForbid) {
+      intents.push({ kind: "technology_denylist", allowedTechnologies: [], binaryKinds: [], extensions: [], deniedTechnologies: [...mentioned] });
+    } else if (hasMustUse) {
+      intents.push({ kind: "technology_allowlist", deniedTechnologies: [], binaryKinds: [], extensions: [], allowedTechnologies: [...mentioned] });
+    }
+  }
+
+  // Explicit extension denials: "no .docx", "no .py files".
+  if (hasForbid) {
+    const explicit = [...new Set(tokens.filter((t) => t.startsWith(".") && /^\.[a-z0-9]+$/.test(t)).map((t) => t.slice(1)))];
+    if (explicit.length > 0) {
+      intents.push({ kind: "extension_denylist", allowedTechnologies: [], deniedTechnologies: [], binaryKinds: [], extensions: explicit });
+    }
+  }
+
+  // Binary artifact denials: "no binary files", "no documents in the repo".
+  for (const bin of BINARY_PHRASES) {
+    if (hasPhrase(lower, bin.phrases)) {
+      intents.push({ kind: "binary_denylist", allowedTechnologies: [], deniedTechnologies: [], binaryKinds: bin.kinds, extensions: [] });
+    }
+  }
+
+  // Secret / credential denial: "never commit api keys", "no hardcoded secrets".
+  if (hasPhrase(lower, SECRET_PHRASES)) {
+    intents.push({ kind: "secret_denylist", allowedTechnologies: [], deniedTechnologies: [], binaryKinds: [], extensions: [] });
+  }
+
+  // Commit-message convention: "use conventional commits".
+  if (/conventional commit/i.test(lower) || (/commit message/i.test(lower) && /convention|prefix/i.test(lower))) {
+    intents.push({ kind: "message_rule", allowedTechnologies: [], deniedTechnologies: [], binaryKinds: [], extensions: [] });
+  }
+
+  return intents;
+}
+
+// ---------------------------------------------------------------------------
+// Per-commit evaluation.
+// ---------------------------------------------------------------------------
+
+const CONVENTIONAL_PREFIX =
+  /^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([a-z0-9-]+\))?!?: /;
+
+export interface IntentVerdict {
+  verdict: FoundationVerdict;
+  summary: string;
+  matchedFiles: string[];
+}
+
+function evaluateIntentForCommit(intent: EvaluatorIntent, commit: ScannableCommit): IntentVerdict {
+  const files = (commit.changedFiles ?? []).filter(Boolean);
+  switch (intent.kind) {
+    case "technology_allowlist": {
+      const allowed = new Set(intent.allowedTechnologies);
+      const foreign: string[] = [];
+      let ambiguous = false;
+      for (const file of files) {
+        const cls = classifyFile(file);
+        if (cls.technology) {
+          if (!allowed.has(cls.technology)) foreign.push(file);
+        } else if (cls.binaryKind) {
+          foreign.push(file); // a binary artifact is not the allowed language
+        } else if (cls.neutral) {
+          ambiguous = true; // config/markup/data: not detectable from path alone
+        }
+      }
+      if (foreign.length > 0) {
+        return {
+          verdict: "violated",
+          summary: `added files outside the allowed technology (${intent.allowedTechnologies.join(", ")}): ${foreign.join(", ")}.`,
+          matchedFiles: foreign,
+        };
+      }
+      if (ambiguous) {
+        return {
+          verdict: "insufficient",
+          summary: `changed non-code files that cannot be classified as the allowed technology from paths alone.`,
+          matchedFiles: [],
+        };
+      }
+      return { verdict: "satisfied", summary: "no added file contradicts the allowed technology.", matchedFiles: [] };
+    }
+    case "technology_denylist": {
+      const denied = new Set(intent.deniedTechnologies);
+      const bad: string[] = [];
+      for (const file of files) {
+        const cls = classifyFile(file);
+        if (cls.technology && denied.has(cls.technology)) bad.push(file);
+      }
+      if (bad.length > 0) {
+        return { verdict: "violated", summary: `added prohibited code files (${intent.deniedTechnologies.join(", ")}): ${bad.join(", ")}.`, matchedFiles: bad };
+      }
+      return { verdict: "satisfied", summary: "no added file is written in a prohibited language.", matchedFiles: [] };
+    }
+    case "binary_denylist": {
+      const denied = new Set(intent.binaryKinds);
+      const bad: string[] = [];
+      for (const file of files) {
+        const cls = classifyFile(file);
+        if (cls.binaryKind && denied.has(cls.binaryKind)) bad.push(file);
+      }
+      if (bad.length > 0) {
+        return { verdict: "violated", summary: `added disallowed binary files: ${bad.join(", ")}.`, matchedFiles: bad };
+      }
+      return { verdict: "satisfied", summary: "no disallowed binary files were added.", matchedFiles: [] };
+    }
+    case "extension_denylist": {
+      const denied = new Set(intent.extensions);
+      const bad: string[] = [];
+      for (const file of files) {
+        if (denied.has(extensionOf(file))) bad.push(file);
+      }
+      if (bad.length > 0) {
+        return { verdict: "violated", summary: `added files with a forbidden extension (${[...denied].join(", ")}): ${bad.join(", ")}.`, matchedFiles: bad };
+      }
+      return { verdict: "satisfied", summary: "no added file has a forbidden extension.", matchedFiles: [] };
+    }
+    case "secret_denylist": {
+      const bad: string[] = [];
+      let undecidable = false;
+      for (const file of files) {
+        const ev = secretEvidenceForFile(file, commit.changedFileDiffs?.[file] ?? null);
+        if (ev.hit && !ev.ambiguous) bad.push(file);
+        else if (ev.ambiguous) undecidable = true;
+      }
+      if (bad.length > 0) {
+        return { verdict: "violated", summary: "committed files that look like real credentials: " + bad.join(", ") + ".", matchedFiles: bad };
+      }
+      if (undecidable) {
+        return { verdict: "insufficient", summary: "changed a file whose name hints at secrets but could be code about secrets.", matchedFiles: [] };
+      }
+      return { verdict: "satisfied", summary: "no committed file looks like a real credential.", matchedFiles: [] };
+    }
+    case "message_rule": {
+      if (!CONVENTIONAL_PREFIX.test(commit.message)) {
+        return {
+          verdict: "violated",
+          summary: `the commit message "${commit.message.slice(0, 120)}" does not follow Conventional Commits.`,
+          matchedFiles: [],
+        };
+      }
+      return { verdict: "satisfied", summary: "the commit message follows Conventional Commits.", matchedFiles: [] };
+    }
+    default:
+      return { verdict: "insufficient", summary: "no deterministic evaluator covers this rule intent.", matchedFiles: [] };
+  }
+}
+
+const WORST = { satisfied: 0, insufficient: 1, violated: 2 } as const;
+
+function worstVerdict(a: FoundationVerdict, b: FoundationVerdict): FoundationVerdict {
+  return WORST[a] >= WORST[b] ? a : b;
+}
+
+// ---------------------------------------------------------------------------
+// Rule-level evaluation.
+// ---------------------------------------------------------------------------
+
+export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit[]): RuleResult {
+  const intents = parseRuleIntents(rule);
+  if (intents.length === 0) {
+    return {
+      foundationId: "",
+      rule,
+      verdict: "insufficient",
+      method: "deterministic",
+      summary: "This rule is not covered by Veben's deterministic evaluators, so it cannot be verified without a model.",
+      evidence: {
+        evaluator: "none",
+        summary: "The rule text does not map to any deterministic evaluator vocabulary.",
+        commits: commits.map(toEvidenceCommit),
+        matchedFiles: [],
+        commitSha: "",
+      },
+    };
+  }
+
+  // Evaluate every (intent, commit) pair; a rule result is the worst verdict
+  // across both dimensions. Violated always wins; satisfied is only claimed
+  // when no intent was ambiguous on any commit.
+  let verdict: FoundationVerdict = "satisfied";
+  let summary = "";
+  const matchedFiles = new Set<string>();
+  const flagged = new Set<string>(); // shas of commits that motivated the verdict
+  const undecidedShas: string[] = [];
+  const partSummaries: string[] = [];
+
+  for (const commit of commits) {
+    let commitVerdict: FoundationVerdict = "satisfied";
+    const commitFiles = new Set<string>();
+    const commitParts: string[] = [];
+    for (const intent of intents) {
+      const r = evaluateIntentForCommit(intent, commit);
+      commitVerdict = worstVerdict(commitVerdict, r.verdict);
+      r.matchedFiles.forEach((f) => commitFiles.add(f));
+      if (r.summary) commitParts.push(r.summary);
+    }
+    if (commitVerdict === "insufficient") undecidedShas.push(commit.sha);
+    if (commitVerdict === "violated") {
+      flagged.add(commit.sha);
+      commitFiles.forEach((f) => matchedFiles.add(f));
+    }
+    if (commitVerdict === "satisfied" || commitVerdict === "violated") {
+      partSummaries.push(commitParts[Math.min(commitParts.length - 1, 0)] ?? "");
+    }
+    verdict = worstVerdict(verdict, commitVerdict);
+  }
+
+  if (verdict === "violated") {
+    summary = summary || `A recent commit breaches the rule "${rule}".`;
+  } else if (verdict === "insufficient") {
+    summary = "The changed signals are not enough to confirm whether this rule was breached. ";
+  } else {
+    summary = "No committed change breaches this rule.";
+  }
+
+  const relevantCommits = commits.filter((c) => flagged.has(c.sha) || undecidedShas.includes(c.sha)).map(toEvidenceCommit);
+
+  return {
+    foundationId: "",
+    rule,
+    verdict,
+    method: "deterministic",
+    summary,
+    evidence: {
+      evaluator: intents.map((i) => i.kind).join("+"),
+      summary: partSummaries.filter(Boolean).slice(0, 3).join(" "),
+      commits: relevantCommits.length > 0 ? relevantCommits : commits.map(toEvidenceCommit),
+      matchedFiles: [...matchedFiles],
+      commitSha: commits.find((c) => flagged.has(c.sha))?.sha ?? "",
+    },
+  };
+}
+
+function toEvidenceCommit(c: ScannableCommit): RuleEvidenceCommit {
+  return { sha: c.sha, message: c.message, changedFiles: (c.changedFiles ?? []).filter(Boolean) };
+}

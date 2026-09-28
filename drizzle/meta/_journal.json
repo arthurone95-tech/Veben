@@ -50,6 +50,20 @@
       "when": 1789186351579,
       "tag": "0006_right_echo",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1789911465049,
+      "tag": "0007_foundation_rework",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1789911505315,
+      "tag": "0008_foundation_keyword_retire",
+      "breakpoints": true
     }
   ]
 }

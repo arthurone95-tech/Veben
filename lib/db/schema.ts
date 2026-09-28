@@ -11,6 +11,7 @@ import {
   uuid,
   vector,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -61,7 +62,16 @@ export const foundations = pgTable("foundations", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-/** A Foundation rule that the latest commits breached (flag-only, Phase 3 Foundation). */
+/**
+ * Foundation rule results (Phase 3 Foundation, migrated in 0007).
+ *
+ * Replaced the original keyword matcher's rows: the deterministic engine
+ * writes one open record per breached rule plus a lifecycle trail
+ * (open -> satisfied/closed/superseded). Rows carry the verdict, the method
+ * that produced it (deterministic | ai), minimal supportable evidence, and
+ * the matched files. "Insufficient Evidence" verdicts are never persisted as
+ * violations (they are reported but do not alert).
+ */
 export const foundationViolations = pgTable(
   "foundation_violations",
   {
@@ -72,15 +82,17 @@ export const foundationViolations = pgTable(
     foundationId: uuid("foundation_id").references(() => foundations.id),
     snapshotId: uuid("snapshot_id").references(() => snapshots.id),
     commitSha: text("commit_sha").notNull(),
-    matchKind: text("match_kind").notNull(),
-    matched: text("matched").notNull(),
     rule: text("rule").notNull(),
     status: text("status").notNull().default("open"),
+    verdict: text("verdict").notNull().default("violated"),
+    method: text("method").notNull().default("deterministic"),
+    summary: text("summary"),
+    matchedFiles: jsonb("matched_files"),
+    evidence: jsonb("evidence"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
-  (t) => [
-    uniqueIndex("foundation_violations_dedupe_idx").on(t.commitSha, t.foundationId, t.matchKind),
-  ],
+  (t) => [uniqueIndex("foundation_violations_one_open_idx").on(t.foundationId).where(sql`status = 'open'`)],
 );
 
 export const snapshots = pgTable("snapshots", {

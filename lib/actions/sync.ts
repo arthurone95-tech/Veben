@@ -1,20 +1,22 @@
 "use server";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { commits as commitsTable, connectorCredentials, deviations, foundationViolations, snapshots } from "@/lib/db/schema";
 import { scanFoundationSafely } from "@/lib/engine/foundation";
+import type { FoundationMethod, FoundationVerdict } from "@/lib/engine/foundation-evaluators";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { upsertCommits } from "@/lib/db/upserts";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
-import { githubConnector } from "@/lib/connectors/github";
+import { githubConnector, fetchGitHubCommitDetail, type CommitFileInfo } from "@/lib/connectors/github";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
 import { decryptSecret } from "@/lib/connectors/credentials";
 import { friendlyProviderMessage } from "@/lib/connectors/errors";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 import { computeDeviation, deviationForMessages } from "@/lib/engine/deviation-v2";
+import { capPatchPerFile } from "@/lib/engine/foundation-evaluators";
 import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 
@@ -33,13 +35,27 @@ export interface CommitRow {
   band: "aligned" | "minor" | "major" | "none";
 }
 
+/**
+ * How many open Foundation violations the Drift dashboard card shows inline.
+ * The card is a compact summary; the full list lives on the dedicated
+ * Foundation Violations page, which is never capped. The dashboard only
+ * advertises that page when the real total exceeds this, so a violation is
+ * never silently hidden.
+ *
+ * Module-private: a "use server" file may only export async functions, and the
+ * UI derives everything it needs from the returned `violationsTotal`.
+ */
+const DRIFT_VIOLATION_PREVIEW = 8;
+
 export interface FoundationViolationView {
   id: string;
   rule: string;
-  commitSha: string;
-  commitMessage: string;
-  matchKind: "message" | "path";
-  matched: string;
+  verdict: FoundationVerdict;
+  method: FoundationMethod;
+  summary: string;
+  matchedFiles: string[];
+  commitSha: string | null;
+  commitMessage: string | null;
   createdAt: string;
 }
 
@@ -55,7 +71,14 @@ export interface DriftView {
   githubConnected: boolean;
   /** Which deviation measure is active ("embeddings" vs lexical fallback). */
   deviationMethod: "embeddings" | "lexical";
+  /** Compact list for the dashboard card, capped at DRIFT_VIOLATION_PREVIEW. */
   violations: FoundationViolationView[];
+  /**
+   * Distinct open violations for the project, counted independently of the
+   * commit join so duplicated join rows can never inflate it. Drives the
+   * "See all violations" action.
+   */
+  violationsTotal: number;
 }
 
 type SyncErrorCode =
@@ -109,11 +132,35 @@ export async function syncProjectAction(
   }
   const normalized = githubConnector.normalize(raw);
   const commits = normalized.commits ?? [];
+
+  // Enrich changed-file metadata so the deterministic Foundation evaluators
+  // can reason about the sync window's file paths/extensions (docs/14 #65),
+  // and thread the already-fetched bounded per-file diff excerpts for the
+  // secret evaluator (docs/14 #66). Detail failures are tolerated like a
+  // partial capture: unaffected commits simply keep their (possibly empty)
+  // file list and no diff evidence.
+  const detailResults = await Promise.allSettled(
+    commits.slice(0, 5).map(async (c) => {
+      const info = await fetchGitHubCommitDetail(token, repo.data, c.sha);
+      return { sha: c.sha, info };
+    }),
+  );
+  const fulfilledDetails = detailResults
+    .filter((r): r is PromiseFulfilledResult<{ sha: string; info: CommitFileInfo[] }> => r.status === "fulfilled")
+    .map((r) => r.value);
+  const filesBySha = new Map(fulfilledDetails.map((r) => [r.sha, r.info.map((f) => f.filename)] as const));
+  const diffsBySha = new Map(
+    fulfilledDetails.map(
+      (r) => [r.sha, Object.fromEntries(r.info.map((f) => [f.filename, capPatchPerFile(f.patch)] as const))] as const,
+    ),
+  );
+  const commitsWithFiles = commits.map((c) => ({ ...c, changed_files: filesBySha.get(c.sha) ?? c.changed_files }));
+
   // Persist normalized commits so As-Built's Recent Commits shows them
   // immediately (previously they only lived inside the snapshot metadata).
-  await upsertCommits(projectId, commits);
+  await upsertCommits(projectId, commitsWithFiles);
 
-  const { score, method } = await computeDeviation(blueprint.content, commits.map((c) => c.message));
+  const { score, method } = await computeDeviation(blueprint.content, commitsWithFiles.map((c) => c.message));
   if (score === null) return { ok: false, code: "no_data", error: "No commit messages to compare." };
 
   const latestCommit = commits[0];
@@ -134,7 +181,16 @@ export async function syncProjectAction(
     method,
   });
 
-  await scanFoundationSafely(projectId, commits, snapshot.id);
+  await scanFoundationSafely(
+    projectId,
+    commitsWithFiles.map((c) => ({
+      sha: c.sha,
+      message: c.message,
+      changedFiles: c.changed_files,
+      changedFileDiffs: diffsBySha.get(c.sha) ?? null,
+    })),
+    snapshot.id,
+  );
 
   await trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
   revalidatePath("/drift");
@@ -169,6 +225,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     githubConnected: false,
     deviationMethod: "lexical",
     violations: [],
+    violationsTotal: 0,
   };
   if (!access) return empty;
 
@@ -230,34 +287,61 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     commits = parsedCommits.map((c, i) => ({ ...c, band: bandFromScore(scores[i] ?? null, activeMethod) }));
   }
 
+  const openViolationsWhere = and(
+    eq(foundationViolations.projectId, projectId),
+    eq(foundationViolations.status, "open"),
+  );
+
+  // Compact preview for the dashboard card. The commit lookup is constrained
+  // by BOTH sha and project_id: `commits` is unique on (project_id, sha), so a
+  // bare sha join matched one row per project sharing the repository and
+  // fanned a single violation out into duplicate cards. Distinct Foundation
+  // rules are still separate rows here - the one-open-violation-per-rule
+  // invariant lives in the persistence layer, not in this read.
   const violationRows = await db
     .select({
       id: foundationViolations.id,
       rule: foundationViolations.rule,
+      verdict: foundationViolations.verdict,
+      method: foundationViolations.method,
+      summary: foundationViolations.summary,
+      matchedFiles: foundationViolations.matchedFiles,
       commitSha: foundationViolations.commitSha,
       commitMessage: commitsTable.message,
-      matchKind: foundationViolations.matchKind,
-      matched: foundationViolations.matched,
       createdAt: foundationViolations.createdAt,
     })
     .from(foundationViolations)
-    .leftJoin(commitsTable, eq(commitsTable.sha, foundationViolations.commitSha))
-    .where(
+    .leftJoin(
+      commitsTable,
       and(
-        eq(foundationViolations.projectId, projectId),
-        eq(foundationViolations.status, "open"),
+        eq(commitsTable.sha, foundationViolations.commitSha),
+        eq(commitsTable.projectId, foundationViolations.projectId),
       ),
     )
+    .where(openViolationsWhere)
     .orderBy(desc(foundationViolations.createdAt))
-    .limit(8);
+    .limit(DRIFT_VIOLATION_PREVIEW);
 
-  const violations: FoundationViolationView[] = violationRows.map((r) => ({
+  // Counted with its own un-joined query so the total is the number of
+  // distinct open violations, never the number of joined rows.
+  const [violationCountRow] = await db
+    .select({ value: count() })
+    .from(foundationViolations)
+    .where(openViolationsWhere);
+  const violationsTotal = Number(violationCountRow?.value ?? 0);
+
+  // One card per violation row, whatever the join returns.
+  const violations: FoundationViolationView[] = [
+    ...new Map(violationRows.map((r) => [r.id, r])).values(),
+  ].map((r) => ({
     id: r.id,
     rule: r.rule,
-    commitSha: r.commitSha,
-    commitMessage: r.commitMessage ?? "",
-    matchKind: r.matchKind === "path" ? "path" : "message",
-    matched: r.matched,
+    verdict: (r.verdict ?? "violated") as FoundationVerdict,
+    method: (r.method ?? "deterministic") as FoundationMethod,
+    summary: r.summary ?? "",
+    matchedFiles: Array.isArray(r.matchedFiles) ? (r.matchedFiles as string[]) : [],
+    commitSha: r.commitSha || null,
+    commitMessage: r.commitMessage ?? null,
     createdAt: r.createdAt.toISOString(),
   }));
 
@@ -273,6 +357,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     githubConnected,
     deviationMethod: activeMethod,
     violations,
+    violationsTotal,
   };
 }
 

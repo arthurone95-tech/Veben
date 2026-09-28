@@ -19,7 +19,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { connectorCredentials, deviations, projects, snapshots } from "@/lib/db/schema";
 import { decryptSecret } from "@/lib/connectors/credentials";
-import { githubConnector, fetchGitHubCommitDetail } from "@/lib/connectors/github";
+import { githubConnector, fetchGitHubCommitDetail, type CommitFileInfo } from "@/lib/connectors/github";
 import { vercelConnector } from "@/lib/connectors/vercel";
 import { sentryConnector } from "@/lib/connectors/sentry";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
@@ -30,6 +30,7 @@ import { computeDeviation } from "@/lib/engine/deviation-v2";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 import { shaMatches } from "@/lib/utils/sha-match";
 import { scanFoundationSafely } from "@/lib/engine/foundation";
+import { capPatchPerFile } from "@/lib/engine/foundation-evaluators";
 import type { NormalizedCommit, NormalizedDeployment, NormalizedErrorGroup } from "@/lib/connectors/schemas";
 
 export interface CaptureResult {
@@ -104,6 +105,7 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
   }
 
   let commitRows: NormalizedCommit[] = [];
+  const diffsBySha = new Map<string, Record<string, string | null>>();
   try {
     const raw = await githubConnector.fetchData({ repo: repoParsed, accessToken: tokens.github.token, perPage: 25 });
     const normalized = githubConnector.normalize(raw);
@@ -111,15 +113,17 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
 
     const detailResults = await Promise.allSettled(
       commitRows.slice(0, DETAIL_FETCH_LIMIT).map(async (c) => {
-        const files = await fetchGitHubCommitDetail(tokens.github!.token, repoParsed, c.sha);
-        return { sha: c.sha, files: files.map((f) => f.filename) };
+        const info = await fetchGitHubCommitDetail(tokens.github!.token, repoParsed, c.sha);
+        return { sha: c.sha, info };
       }),
     );
-    const filesBySha = new Map(
-      detailResults
-        .filter((r) => r.status === "fulfilled")
-        .map((r) => [(r as PromiseFulfilledResult<{ sha: string; files: string[] }>).value.sha, (r as PromiseFulfilledResult<{ sha: string; files: string[] }>).value.files]),
-    );
+    const fulfilledDetails = detailResults
+      .filter((r): r is PromiseFulfilledResult<{ sha: string; info: CommitFileInfo[] }> => r.status === "fulfilled")
+      .map((r) => r.value);
+    const filesBySha = new Map(fulfilledDetails.map((r) => [r.sha, r.info.map((f) => f.filename)] as const));
+    for (const r of fulfilledDetails) {
+      diffsBySha.set(r.sha, Object.fromEntries(r.info.map((f) => [f.filename, capPatchPerFile(f.patch)] as const)));
+    }
     commitRows = commitRows.map((c) => ({
       ...c,
       changed_files: filesBySha.get(c.sha) ?? c.changed_files,
@@ -231,7 +235,12 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
 
   await scanFoundationSafely(
     projectId,
-    commitRows.map((c) => ({ sha: c.sha, message: c.message, changedFiles: c.changed_files })),
+    commitRows.map((c) => ({
+      sha: c.sha,
+      message: c.message,
+      changedFiles: c.changed_files,
+      changedFileDiffs: diffsBySha.get(c.sha) ?? null,
+    })),
     snapshot.id,
   );
 
