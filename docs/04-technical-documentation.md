@@ -15,7 +15,7 @@
 | **Database** | PostgreSQL (Supabase) |
 | **ORM / Query Builder** | Drizzle ORM |
 | **Authentication** | Supabase Auth (Email/Password + GitHub OAuth) |
-| **AI / LLM** | NVIDIA API (revision suggestions) + NVIDIA embeddings NIM (Deviation scoring) — both env-gated, optional at runtime |
+| **AI / LLM** | NVIDIA API (revision suggestions) + NVIDIA embeddings NIM (Deviation scoring) + NVIDIA chat model (Foundation rule refinement — optional, deterministic-first) — all env-gated, optional at runtime |
 | **Scheduled Jobs** | Vercel Cron (`/api/cron`) + native route handlers (Inngest is out of scope, superseded) |
 | **Hosting** | Vercel (Frontend/API) + Supabase (DB/Auth) |
 | **Monitoring (App)** | Sentry (DSN-gated; `@sentry/nextjs`) |
@@ -56,11 +56,11 @@ veben/
 ├── lib/
 │   ├── db/                # Drizzle schema (lib/db/schema.ts)
 │   ├── connectors/        # github/, vercel/, sentry/ + schemas, credentials, http
-│   ├── ai/                # NVIDIA revisions + embeddings (deviation) wrappers
+│   ├── ai/                # NVIDIA wrappers: revisions, embeddings (deviation), foundation refinement
 │   ├── actions/           # server actions (auth, billing, blueprint, connections, data, foundation, history, inspect, profile, projects, revisions, security, sync, workspaces)
 │   ├── engine/            # capture, inspect, deviation pipeline
 │   └── webhooks/          # signature verification + processing pipeline
-├── drizzle/               # migration files 0000-0006 + meta snapshots
+├── drizzle/               # migration files 0000-0008 + meta snapshots
 ├── jobs/                  # empty (Inngest superseded; use route handlers + Vercel Cron)
 ├── tests/
 │   ├── unit/              # Vitest
@@ -79,6 +79,8 @@ All variables are documented in `.env.example` with usage notes.
 - **Connector credential encryption** (AES-256-GCM): `CREDENTIALS_ENCRYPTION_KEY` (32+ chars, same in every environment)
 - **NVIDIA revisions:** `NVIDIA_REVISION_API_KEY` + `NVIDIA_REVISION_*` (serves a clean "unavailable" state when absent)
 - **NVIDIA embeddings (Deviation):** `DEVIATION_EMBEDDINGS_ENABLED=true` + `NVIDIA_EMBEDDING_API_KEY` + `NVIDIA_EMBEDDING_*`; lexical fallback when off
+- **NVIDIA Foundation refinement (optional):** `NVIDIA_FOUNDATION_API_KEY` + `NVIDIA_FOUNDATION_*` (default model `meta/llama-3.3-70b-instruct`). Deterministic evaluators decide most Foundation rules without AI; only `insufficient` verdicts are sent to the model, so the engine works fully without this key and never alerts on an unavailable model.
+- **Foundation evaluation evidence:** per evaluated commit the engine reads the changed-file paths/extensions, the commit message (message-rule only), and — for the secret rule — the bounded per-file diff excerpt (capped to 1024 chars/file via `PATCH_CAP_PER_FILE`) that sync/capture already fetch from `fetchGitHubCommitDetail`. Diff excerpts are used in memory, only for a credential-name assignment check on added lines, and are never persisted or logged; raw secret values are never stored or returned.
 - **External APIs:** `VERCEL_API_TOKEN`, `SENTRY_AUTH_TOKEN`
 - **Webhook secrets:** `GITHUB_WEBHOOK_SECRET`, `VERCEL_WEBHOOK_SECRET`, `SENTRY_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`
 - **Cron:** `CRON_SECRET`

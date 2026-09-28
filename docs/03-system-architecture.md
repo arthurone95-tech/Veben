@@ -34,7 +34,7 @@ Scheduled/background work runs on Vercel Cron (`GET /api/cron`) and webhook rout
 1. **Set Intent:** User writes and locks a Blueprint (plus optional Foundation rules). Stored in DB.
 2. **Build:** User/Agent commits code to GitHub and deploys via Vercel.
 3. **Trigger:** GitHub / Vercel / Sentry webhooks hit Veben (signatures verified, recorded in the `webhook_events` ledger); the daily Vercel Cron also captures for connected projects.
-4. **Capture & Score:** The capture pipeline (`lib/engine/capture.ts`) fetches commits, deployments, and error groups through the connectors, computes a Deviation score (lexical, or embeddings-based when enabled) against the Blueprint, checks Foundation rules, and stores a snapshot as "As-Built".
+4. **Capture & Score:** The capture pipeline (`lib/engine/capture.ts`) fetches commits, deployments, and error groups through the connectors, computes a Deviation score (lexical, or embeddings-based when enabled) against the Blueprint, checks Foundation rules (deterministic-first, optional NVIDIA refinement — `lib/engine/foundation.ts`), and stores a snapshot as "As-Built".
 5. **Alert:** If Deviation exceeds a threshold or a Foundation rule is violated, the dashboards reflect it on the next load/refetch (drift/history/anomaly cards) — no real-time push channel.
 6. **Inspect:** User clicks "Inspect" on a deviation. The inspect engine builds a causal trace (Blueprint intent → commit evidence → reason → deployment → runtime error); prompt/AI reasoning is shown only when manually attached, otherwise "No prompt evidence captured".
 

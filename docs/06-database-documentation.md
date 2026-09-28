@@ -4,7 +4,7 @@
 - **Engine:** PostgreSQL (via Supabase).
 - **ORM:** Drizzle ORM. Schema source of truth: `lib/db/schema.ts`.
 - **Migrations:** Drizzle Kit. Migrations are generated with `pnpm db:generate`, reviewed, and applied with `pnpm db:migrate`. `pnpm db:push` is available for throwaway dev databases. Applied state is tracked server-side in the `__drizzle_migrations` table (not committed to the repo); migrations are applied per environment on demand.
-- **Current migrations:** `drizzle/0000`–`0006` (7 migrations, incl. pgvector extension and RLS policies).
+- **Current migrations:** `drizzle/0000`–`0008` (9 migrations, incl. pgvector extension, RLS policies, and the Foundation foundation_violations rework in `0007`/`0008`).
 - **Validation:** Zod validates connector input at the boundary; Drizzle parameterizes queries.
 
 ## 2. Tables
@@ -24,8 +24,8 @@
 ### `foundations` (non-negotiable rules)
 - `id` (uuid, pk), `project_id` (uuid, fk -> projects), `rule` (text, not null), `is_active` (boolean, default true), `created_at` (timestamp)
 
-### `foundation_violations`
-- `id` (uuid, pk), `project_id` (uuid, fk -> projects), `foundation_id` (uuid, nullable, fk -> foundations), `snapshot_id` (uuid, nullable, fk -> snapshots), `commit_sha` (text, not null), `match_kind` (text, not null), `matched` (text, not null), `rule` (text, not null), `status` (text, default "open"), `created_at`. Unique index on (`commit_sha`, `foundation_id`, `match_kind`).
+### `foundation_violations` (rule results — deterministic engine, Phase 3)
+- `id` (uuid, pk), `project_id` (uuid, fk -> projects), `foundation_id` (uuid, nullable, fk -> foundations), `snapshot_id` (uuid, nullable, fk -> snapshots), `commit_sha` (text, not null), `rule` (text, not null — denormalized rule text at breach time), `status` (text, default "open" — lifecycle: open -> satisfied/closed/superseded), `verdict` (text, default "violated" — satisfied | violated | insufficient), `method` (text, default "deterministic" — deterministic | ai), `summary` (text, nullable — human explanation of the verdict), `matched_files` (jsonb — file-path evidence), `evidence` (jsonb — minimal supportable evidence), `created_at`, `updated_at`. Partial unique index `foundation_violations_one_open_idx` on (`foundation_id`) where `status = 'open'` (at most one open record per rule). Only `violated` verdicts are persisted; `insufficient` verdicts are reported but never stored as violations. `evidence` and `matched_files` are metadata-only: commits carry `sha`/`message`/`changed_files`; matched files are paths. The engine also inspects a bounded (1024-char/file) diff excerpt for credential-name assignments at evaluation time, but that excerpt and any raw secret value are held in memory only — never written to `evidence`, `matched_files`, `summary`, or logs. Migrations `0007` (verdict/method/summary/matched_files/evidence/updated_at + partial unique index) and `0008` (drop legacy `match_kind`/`matched` columns and the old dedupe index).
 
 ### `snapshots` (As-Built)
 - `id` (uuid, pk), `project_id` (uuid, fk -> projects), `commit_sha` (text, not null), `deployment_id` (text, nullable), `metadata` (jsonb — normalized connector data), `captured_at` (timestamp)

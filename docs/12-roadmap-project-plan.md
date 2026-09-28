@@ -32,7 +32,7 @@
 ## Phase 3: Intelligence & Refinement (Weeks 7-8) — COMPLETED
 - [x] Integrate **NVIDIA API** to auto-generate Revision suggestions (env-gated on `NVIDIA_REVISION_API_KEY`; clean "unavailable" state without the key).
 - [x] Embeddings-based **Deviation** rework (vector similarity; supersedes the Phase 1 lexical heuristic; pgvector-cached, gated by `DEVIATION_EMBEDDINGS_ENABLED` with lexical fallback).
-- [x] Build the **Foundation** rules engine (alert on specific keyword violations; `foundations` + `foundation_violations` tables).
+- [x] Build the **Foundation** rules engine (deterministic-first evidence-driven evaluation of commits against non-negotiable rules, verdicts `satisfied | violated | insufficient`, optional NVIDIA refinement of `insufficient` results; `foundations` + `foundation_violations` tables; replaced the original keyword-substring matcher in Phase 3).
 - [x] Add **PostHog** analytics (opt-out privacy preference; hashed identities).
 - [x] Add **Sentry** (our own) for error monitoring (DSN-gated).
 - [x] Comprehensive E2E tests (Playwright) + the GitHub Actions CI workflow (10 E2E specs across auth, blueprint, drift, foundation, revision, as-built, settings, a11y, workspace/project).
