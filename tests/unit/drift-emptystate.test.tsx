@@ -10,6 +10,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/lib/actions/sync", () => ({
   syncProjectAction: vi.fn(),
+  DRIFT_VIOLATION_PREVIEW: 8,
 }));
 
 const emptyDrift = {
@@ -23,6 +24,7 @@ const emptyDrift = {
   blueprintContent: null,
   deviationMethod: "lexical" as "lexical" | "embeddings",
   violations: [],
+  violationsTotal: 0,
 };
 
 type BaseProps = ComponentProps<typeof DriftDashboard>;

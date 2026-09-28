@@ -29,9 +29,9 @@
       { "sha": "1000000000000000000000000000000000000014", "author": "e2e-agent", "date": "2026-08-03T18:10:00Z", "message": "test: add suite coverage", "files": ["tests/unit/suite.test.ts"] }
     ],
     "foundation": [
-      { "sha": "1000000000000000000000000000000000000021", "author": "e2e-agent", "date": "2026-08-08T09:30:00Z", "message": "feat: add intent-aware drift landing page", "files": ["app/(dashboard)/drift/page.tsx"] },
-      { "sha": "1000000000000000000000000000000000000022", "author": "e2e-agent", "date": "2026-08-07T14:00:00Z", "message": "chore: add config for api keys in example file", "files": ["config/api-keys.example.json"] },
-      { "sha": "1000000000000000000000000000000000000023", "author": "e2e-agent", "date": "2026-08-06T12:20:00Z", "message": "fix: handle empty tagline state gracefully", "files": ["components/landing/tagline.tsx"] }
+      { "sha": "1000000000000000000000000000000000000021", "author": "e2e-agent", "date": "2026-08-08T09:30:00Z", "message": "feat: add api key rotation feature", "files": ["src/auth/service.ts"] },
+      { "sha": "1000000000000000000000000000000000000022", "author": "e2e-agent", "date": "2026-08-07T14:00:00Z", "message": "chore: commit production credentials", "files": ["config/credentials.json"] },
+      { "sha": "1000000000000000000000000000000000000023", "author": "e2e-agent", "date": "2026-08-06T12:20:00Z", "message": "fix: handle empty api key list gracefully", "files": ["src/auth/list.ts"] }
     ],
     "asbuilt": [
       { "sha": "1000000000000000000000000000000000000031", "author": "e2e-agent", "date": "2026-08-10T08:45:00Z", "message": "feat: render as-built manifest", "files": ["app/(dashboard)/as-built/page.tsx"] },
