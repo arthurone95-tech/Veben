@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ActivityIcon,
   ArrowDownIcon,
@@ -55,9 +55,29 @@ export function DriftDashboard({
   workspaceId: string | null;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   usePersistedProject({ projects, projectId, basePath: "/drift" });
   const [syncing, setSyncing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
+
+  // A client-side project switch updates the URL before the new server payload
+  // arrives. Rendering `drift` during that window showed the previous project's
+  // Foundation alerts (and every other project-scoped number) under the newly
+  // selected project, which persisted until a manual refresh. When the URL
+  // already points somewhere else, the payload we hold is stale by definition,
+  // so hold a loading state instead of showing it.
+  const urlProjectId = searchParams.get("project");
+  const switchingProject =
+    Boolean(projectId) && urlProjectId !== null && urlProjectId !== projectId;
+  // Keep the header coherent with the URL while the payload is in flight.
+  const displayedProjectId = switchingProject ? urlProjectId : projectId;
+
+  // Keep a banner from being attributed to a project it does not belong to.
+  const projectIdRef = React.useRef(projectId);
+  React.useEffect(() => {
+    projectIdRef.current = projectId;
+    setBanner(null);
+  }, [projectId]);
 
   // Page-level scroll shortcuts for the long commit list (docs/14): an arrow
   // appears only while the user is scrolling in that direction, and clears at
@@ -82,9 +102,16 @@ export function DriftDashboard({
 
   async function handleSync() {
     if (!projectId) return;
+    const target = projectId;
     setSyncing(true);
     setBanner(null);
-    const result = await syncProjectAction(projectId);
+    const result = await syncProjectAction(target);
+    // The user may have switched projects while the sync was in flight; its
+    // outcome belongs to `target`, not to whatever is selected now.
+    if (projectIdRef.current !== target) {
+      setSyncing(false);
+      return;
+    }
     if (result.ok) {
       setBanner({
         tone: "success",
@@ -120,12 +147,17 @@ export function DriftDashboard({
     );
   }
 
-  if (!drift) {
+  if (switchingProject || !drift) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-64 w-full" />
+      <div className="space-y-6" aria-busy={switchingProject} data-testid="drift-loading">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+          <ProjectPicker projects={projects} value={displayedProjectId} basePath="/drift" />
+        </div>
+        <div className="space-y-4" aria-hidden="true">
+          <Skeleton className="h-32 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
       </div>
     );
   }
@@ -179,13 +211,18 @@ export function DriftDashboard({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
-        <ProjectPicker projects={projects} value={projectId} basePath="/drift" />
+        <ProjectPicker projects={projects} value={displayedProjectId} basePath="/drift" />
       </div>
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
       {states.length > 0 && !drift.latestScore ? <div className="space-y-4">{states}</div> : null}
 
-      <FoundationAlertsCard projectId={projectId} violations={drift.violations} />
+      <FoundationAlertsCard
+        projectId={projectId}
+        violations={drift.violations}
+        totalCount={drift.violationsTotal}
+        workspaceId={workspaceId}
+      />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-1">

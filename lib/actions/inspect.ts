@@ -92,20 +92,18 @@ export async function getAsBuiltAction(projectId: string): Promise<AsBuiltView |
     db.select().from(errorGroups).where(eq(errorGroups.projectId, projectId)).orderBy(desc(errorGroups.lastSeenAt)).limit(10),
   ]);
 
-  const latestSnapshotId = snapshotRows[0]?.id ?? null;
-  const breachRows = latestSnapshotId
-    ? await db
-        .select({ id: foundationViolations.id })
-        .from(foundationViolations)
-        .where(
-          and(
-            eq(foundationViolations.projectId, projectId),
-            eq(foundationViolations.snapshotId, latestSnapshotId),
-            eq(foundationViolations.status, "open"),
-          ),
-        )
-        .limit(50)
-    : [];
+  // Open Foundation breaches for the project. Breaches persist across
+  // snapshots until the rule is satisfied, so no snapshot filter is applied.
+  const breachRows = await db
+    .select({ id: foundationViolations.id })
+    .from(foundationViolations)
+    .where(
+      and(
+        eq(foundationViolations.projectId, projectId),
+        eq(foundationViolations.status, "open"),
+      ),
+    )
+    .limit(50);
 
   return {
     capture: live

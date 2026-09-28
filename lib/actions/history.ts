@@ -44,8 +44,9 @@ export interface HistoryEvent {
   foundationData?: {
     rule: string;
     commitSha: string;
-    matchKind: string;
-    matched: string;
+    verdict: string;
+    method: string;
+    summary: string;
     status: string;
   };
   commitData?: {
@@ -129,8 +130,9 @@ export async function getProjectHistoryAction(
         id: foundationViolations.id,
         rule: foundationViolations.rule,
         commitSha: foundationViolations.commitSha,
-        matchKind: foundationViolations.matchKind,
-        matched: foundationViolations.matched,
+        verdict: foundationViolations.verdict,
+        method: foundationViolations.method,
+        summary: foundationViolations.summary,
         status: foundationViolations.status,
         createdAt: foundationViolations.createdAt,
       })
@@ -224,14 +226,15 @@ export async function getProjectHistoryAction(
       id: row.id,
       type: "foundation",
       title: `Foundation violation: ${row.rule}`,
-      description: `Matched ${row.matchKind}: ${row.matched}`,
+      description: row.summary || `Rule "${row.rule}" ${row.status === "satisfied" ? "satisfied" : "breached"}.`,
       timestamp: row.createdAt.toISOString(),
       projectId,
       foundationData: {
         rule: row.rule,
         commitSha: row.commitSha,
-        matchKind: row.matchKind,
-        matched: row.matched,
+        verdict: row.verdict,
+        method: row.method,
+        summary: row.summary ?? "",
         status: row.status,
       },
     });

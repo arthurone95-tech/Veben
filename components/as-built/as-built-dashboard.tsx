@@ -142,8 +142,7 @@ export function AsBuiltDashboard({
 
       {asBuilt.foundationBreaches > 0 ? (
         <StatusBanner tone="error">
-          {asBuilt.foundationBreaches} Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} in
-          the latest commit —{" "}
+          {asBuilt.foundationBreaches} open Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} —{" "}
           <a href={`/drift?project=${projectId}`} className="font-medium underline underline-offset-2">
             see Drift
           </a>

@@ -44,6 +44,7 @@ export default function PrivacyPage() {
             <li>Vercel deployment status and URLs</li>
             <li>Sentry error group information</li>
             <li>NVIDIA embedding vectors for deviation calculation</li>
+            <li>Foundation rules you define and the evidence used to evaluate them (changed files and commit metadata)</li>
           </ul>
         </section>
 
@@ -58,6 +59,7 @@ export default function PrivacyPage() {
             <li>Sending analytics via PostHog (product usage data)</li>
             <li>Processing webhooks from GitHub, Vercel, and Sentry</li>
             <li>Generating revision suggestions via NVIDIA API</li>
+            <li>Evaluating Foundation rules (non-negotiable constraints) against commit data; only rules that our deterministic evaluators cannot decide are sent to the NVIDIA API for refinement</li>
           </ul>
         </section>
 

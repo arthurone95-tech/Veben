@@ -23,6 +23,10 @@ export default async function DriftRoute({
 
   return (
     <DriftDashboard
+      // Deterministic state reset on project switch: every client-side effect
+      // of the previous project (sync status, banners) is discarded instead of
+      // being carried into the newly selected project.
+      key={projectId ?? "no-project"}
       projects={projects.map((p) => ({ id: p.id, name: p.name }))}
       projectId={projectId}
       drift={drift}
