@@ -19,7 +19,7 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { connectorCredentials, deviations, projects, snapshots } from "@/lib/db/schema";
 import { decryptSecret } from "@/lib/connectors/credentials";
-import { githubConnector, fetchGitHubCommitDetail, type CommitFileInfo } from "@/lib/connectors/github";
+import { fetchGitHubCommitDetail, githubConnector } from "@/lib/connectors/github";
 import { vercelConnector } from "@/lib/connectors/vercel";
 import { sentryConnector } from "@/lib/connectors/sentry";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
@@ -29,8 +29,12 @@ import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
 import { computeDeviation } from "@/lib/engine/deviation-v2";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 import { shaMatches } from "@/lib/utils/sha-match";
-import { scanFoundationSafely } from "@/lib/engine/foundation";
-import { capPatchPerFile } from "@/lib/engine/foundation-evaluators";
+import { scanFoundationSafely, type FoundationScanResult } from "@/lib/engine/foundation";
+import {
+  buildFoundationEvidence,
+  FOUNDATION_COMMIT_WINDOW,
+  type FoundationEvidence,
+} from "@/lib/engine/foundation-evidence";
 import type { NormalizedCommit, NormalizedDeployment, NormalizedErrorGroup } from "@/lib/connectors/schemas";
 
 export interface CaptureResult {
@@ -50,6 +54,14 @@ export interface CaptureResult {
   unavailable?: string[];
   /** Safe, credential-free diagnostics for enrichment provider failures. */
   diagnostics?: ProviderDiagnostic[];
+  /**
+   * Foundation scan outcome for this capture. Present even when the scan
+   * failed, so a caller can never read "no violations" as "no breach found"
+   * when the scan itself did not complete (docs/20 Group A step 6).
+   */
+  foundation?: FoundationScanResult;
+  /** Commits whose changed files could not be examined during this capture. */
+  foundationEvidenceGaps?: string[];
 }
 
 type FailedCapture = { ok: false; code: CaptureResult["code"]; error: string };
@@ -83,8 +95,6 @@ async function getProviderTokens(workspaceId: string): Promise<Partial<Record<Pr
   return out;
 }
 
-const DETAIL_FETCH_LIMIT = 5;
-
 export async function captureProjectSnapshot(projectId: string): Promise<CaptureResult | FailedCapture> {
   const project = (await db.select().from(projects).where(eq(projects.id, projectId)).limit(1))[0];
   if (!project) return { ok: false, code: "no_project", error: "Project not found." };
@@ -105,29 +115,22 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
   }
 
   let commitRows: NormalizedCommit[] = [];
-  const diffsBySha = new Map<string, Record<string, string | null>>();
+  let foundationEvidence: FoundationEvidence | null = null;
   try {
-    const raw = await githubConnector.fetchData({ repo: repoParsed, accessToken: tokens.github.token, perPage: 25 });
+    const raw = await githubConnector.fetchData({ repo: repoParsed, accessToken: tokens.github.token, perPage: FOUNDATION_COMMIT_WINDOW });
     const normalized = githubConnector.normalize(raw);
     commitRows = normalized.commits ?? [];
 
-    const detailResults = await Promise.allSettled(
-      commitRows.slice(0, DETAIL_FETCH_LIMIT).map(async (c) => {
-        const info = await fetchGitHubCommitDetail(tokens.github!.token, repoParsed, c.sha);
-        return { sha: c.sha, info };
-      }),
+    // One shared evidence build (docs/20 Group A step 2). Detail failures are
+    // tolerated like any other enrichment: the commit list is still captured,
+    // and the affected commits are reported as unexamined rather than clean.
+    foundationEvidence = await buildFoundationEvidence(commitRows, (sha) =>
+      fetchGitHubCommitDetail(tokens.github!.token, repoParsed, sha),
     );
-    const fulfilledDetails = detailResults
-      .filter((r): r is PromiseFulfilledResult<{ sha: string; info: CommitFileInfo[] }> => r.status === "fulfilled")
-      .map((r) => r.value);
-    const filesBySha = new Map(fulfilledDetails.map((r) => [r.sha, r.info.map((f) => f.filename)] as const));
-    for (const r of fulfilledDetails) {
-      diffsBySha.set(r.sha, Object.fromEntries(r.info.map((f) => [f.filename, capPatchPerFile(f.patch)] as const)));
-    }
-    commitRows = commitRows.map((c) => ({
-      ...c,
-      changed_files: filesBySha.get(c.sha) ?? c.changed_files,
-    }));
+    commitRows = commitRows.map((c) => {
+      const files = foundationEvidence?.changedFilesBySha.get(c.sha);
+      return files ? { ...c, changed_files: files } : c;
+    });
 
     await upsertCommits(projectId, commitRows);
   } catch (err) {
@@ -233,14 +236,9 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
     }
   }
 
-  await scanFoundationSafely(
+  const foundation = await scanFoundationSafely(
     projectId,
-    commitRows.map((c) => ({
-      sha: c.sha,
-      message: c.message,
-      changedFiles: c.changed_files,
-      changedFileDiffs: diffsBySha.get(c.sha) ?? null,
-    })),
+    foundationEvidence?.scannableCommits ?? [],
     snapshot.id,
   );
 
@@ -256,6 +254,10 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
     partial: unavailable.length > 0,
     unavailable,
     diagnostics,
+    foundation,
+    ...(foundationEvidence && foundationEvidence.detailFailures.length > 0
+      ? { foundationEvidenceGaps: foundationEvidence.detailFailures.map((f) => f.sha) }
+      : {}),
   };
 }
 

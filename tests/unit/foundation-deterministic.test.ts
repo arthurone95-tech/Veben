@@ -8,6 +8,7 @@ import {
   parseRuleIntents,
   type ScannableCommit,
 } from "@/lib/engine/foundation-evaluators";
+import type { CommitFileStatus, CommitFileType } from "@/lib/connectors/github";
 
 const commit = (sha: string, message: string, changedFiles: string[]): ScannableCommit => ({
   sha,
@@ -538,5 +539,173 @@ describe("evaluateRuleDeterministic — insufficient is honest", () => {
       changedFiles: ["test-secret.txt"],
     });
     expect(result.evidence.matchedFiles).toEqual(["test-secret.txt"]);
+  });
+});
+describe("evaluateRuleDeterministic - per-file status is respected (Group A step 3)", () => {
+  const TS_ONLY = "the project must use TypeScript only";
+
+  const withStatus = (
+    sha: string,
+    message: string,
+    files: Array<{ filename: string; status: CommitFileStatus; type?: CommitFileType; previousFilename?: string | null }>,
+  ): ScannableCommit => ({
+    sha,
+    message,
+    changedFiles: files.map((f) => f.filename),
+    changedFileInfo: files.map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      type: f.type ?? "file",
+      previousFilename: f.previousFilename ?? null,
+    })),
+    fileEvidenceFetched: true,
+  });
+
+  it("does not report a deletion as an added file", () => {
+    const result = evaluateRuleDeterministic(TS_ONLY, [
+      withStatus("aaaaaa", "chore: drop the script", [{ filename: "script.py", status: "removed" }]),
+    ]);
+
+    expect(result.verdict).toBe("satisfied");
+    expect(result.evidence.matchedFiles).toEqual([]);
+    expect(result.evidence.commitSha).toBe("");
+  });
+
+  it("still reports a genuine addition alongside a deletion", () => {
+    const result = evaluateRuleDeterministic(TS_ONLY, [
+      withStatus("bbbbbb", "chore: swap", [
+        { filename: "script.py", status: "removed" },
+        { filename: "vendor/legacy.py", status: "added" },
+      ]),
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.matchedFiles).toEqual(["vendor/legacy.py"]);
+    expect(result.evidence.commitSha).toBe("bbbbbb");
+  });
+
+  it("ignores unchanged entries and directory entries", () => {
+    const result = evaluateRuleDeterministic(TS_ONLY, [
+      withStatus("cccccc", "chore: tidy", [
+        { filename: "script.py", status: "unchanged" },
+        { filename: "vendor", status: "added", type: "dir" },
+      ]),
+    ]);
+
+    expect(result.verdict).toBe("satisfied");
+  });
+
+  it("follows a rename onto the path the repository now holds", () => {
+    const result = evaluateRuleDeterministic(TS_ONLY, [
+      withStatus("dddddd", "chore: move it", [
+        { filename: "src/legacy.py", status: "renamed", previousFilename: "docs/legacy.py" },
+      ]),
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.matchedFiles).toEqual(["src/legacy.py"]);
+    // The origin is named so a reader can see this was a move, not a creation.
+    expect(result.evidence.summary).toContain("moved from docs/legacy.py");
+  });
+
+  it("does not re-flag a renamed file for where it used to live", () => {
+    // The origin path is prohibited, the destination is fine: the file already
+    // existed, so re-flagging it would report a pre-existing condition as new.
+    const result = evaluateRuleDeterministic(TS_ONLY, [
+      withStatus("eeeeee", "chore: move it into the tree", [
+        { filename: "src/legacy.ts", status: "renamed", previousFilename: "scratch/legacy.py" },
+      ]),
+    ]);
+
+    expect(result.verdict).toBe("satisfied");
+  });
+
+  it("keeps a deleted credential file from being reported as a secret breach", () => {
+    const result = evaluateRuleDeterministic("never commit api keys", [
+      withStatus("ffffff", "chore: remove the leaked key", [
+        { filename: "config/credentials.ts", status: "removed" },
+      ]),
+    ]);
+
+    expect(result.verdict).toBe("satisfied");
+  });
+});
+
+describe("evaluateRuleDeterministic - unexamined file evidence is insufficient (Group A step 4)", () => {
+  it("does not claim a file-based rule holds when the files were never fetched", () => {
+    const result = evaluateRuleDeterministic("the project must use TypeScript only", [
+      { sha: "111111", message: "chore: something", changedFiles: [], fileEvidenceFetched: false },
+    ]);
+
+    expect(result.verdict).toBe("insufficient");
+    expect(result.evidence.matchedFiles).toEqual([]);
+  });
+
+  it("reads an unreported evidence state as examined, for hand-built commits", () => {
+    const result = evaluateRuleDeterministic("the project must use TypeScript only", [
+      { sha: "222222", message: "chore: something", changedFiles: [] },
+    ]);
+
+    expect(result.verdict).toBe("satisfied");
+  });
+
+  it("does not downgrade the rule below a real violation found on an examined commit", () => {
+    const result = evaluateRuleDeterministic("the project must use TypeScript only", [
+      {
+        sha: "333333",
+        message: "chore: add",
+        changedFiles: ["script.py"],
+        changedFileInfo: [
+          { filename: "script.py", status: "added", type: "file", previousFilename: null },
+        ],
+        fileEvidenceFetched: true,
+      },
+      { sha: "444444", message: "chore: later", changedFiles: [], fileEvidenceFetched: false },
+    ]);
+
+    expect(result.verdict).toBe("violated");
+  });
+});
+
+describe("evaluateRuleDeterministic - evidence summary integrity (Group A step 5)", () => {
+  it("reports the deciding intent's sentence, not the first intent's", () => {
+    // Two intents: the technology allowlist passes, the extension denial fails.
+    // The old `Math.min(len - 1, 0)` always took index 0, so the stored summary
+    // described a satisfied intent on a violated result.
+    const result = evaluateRuleDeterministic("no .docx files allowed", [
+      {
+        sha: "555555",
+        message: "chore: add report",
+        changedFiles: ["docs/report.docx"],
+        changedFileInfo: [
+          { filename: "docs/report.docx", status: "added", type: "file", previousFilename: null },
+        ],
+        fileEvidenceFetched: true,
+      },
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.summary).toContain("forbidden extension");
+    expect(result.evidence.summary).not.toContain("no added file has a forbidden extension");
+  });
+
+  it("keeps every decided commit in the evidence, not only the first three", () => {
+    const commitsIn = Array.from({ length: 6 }, (_, i) => ({
+      sha: `sha${i}`,
+      message: `chore: add ${i}`,
+      changedFiles: [`doc${i}.docx`],
+      changedFileInfo: [
+        { filename: `doc${i}.docx`, status: "added" as const, type: "file" as const, previousFilename: null },
+      ],
+      fileEvidenceFetched: true,
+    }));
+
+    const result = evaluateRuleDeterministic("no .docx files allowed", commitsIn);
+
+    expect(result.verdict).toBe("violated");
+    for (let i = 0; i < 6; i += 1) {
+      expect(result.evidence.summary).toContain(`doc${i}.docx`);
+    }
+    expect(result.evidence.matchedFiles).toHaveLength(6);
   });
 });

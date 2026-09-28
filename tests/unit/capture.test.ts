@@ -316,3 +316,72 @@ describe("captureProjectSnapshot · provider failure handling (Round 3)", () => 
     }
   });
 });
+describe("captureProjectSnapshot Foundation scan reporting (Group A step 6)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    (githubFetchData).mockResolvedValue({ data: COMMITS });
+    (githubNormalize).mockReturnValue({ commits: COMMITS });
+    (fetchCommitDetail).mockResolvedValue([
+      { filename: "src/app.ts", status: "added", type: "file", previousFilename: null, additions: 1, deletions: 0, patch: "@@ +1 @@" },
+    ]);
+    (vercelFetchData).mockResolvedValue({});
+    (vercelNormalize).mockReturnValue({});
+    (sentryFetchData).mockResolvedValue({});
+    (sentryNormalize).mockReturnValue({});
+    (decryptSecret).mockResolvedValue("token");
+    (getLatestBlueprint).mockResolvedValue(null);
+    (computeDeviation).mockResolvedValue({ score: 0.61, method: "embeddings" });
+  });
+
+  it("returns the Foundation scan outcome instead of discarding it", async () => {
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
+    selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: null, metadata: {}, capturedAt: new Date() }]);
+    selectQueue.push([]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    // The scan's own verdict is on the result, so a caller can never read
+    // "no violations" as "no breach found" when the scan did not complete.
+    expect(result.foundation).toBeDefined();
+    expect(result.foundation?.ok).toBe(false);
+    expect(result.foundation?.error?.phase).toBe("evaluate");
+  });
+
+  it("reports which commits could not be examined", async () => {
+    (fetchCommitDetail).mockRejectedValue(new Error("rate limit exceeded"));
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
+    selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: null, metadata: {}, capturedAt: new Date() }]);
+    selectQueue.push([]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.foundationEvidenceGaps).toEqual([FULL_COMMIT]);
+  });
+
+  it("does not flag a provider-unavailable capture as partial because of the scan", async () => {
+    (vercelFetchData).mockRejectedValue(new ApiError(429, "rate limit exceeded"));
+    selectQueue.push([PROJECT]);
+    selectQueue.push([
+      { provider: "github", accessToken: "t", config: null },
+      { provider: "vercel", accessToken: "t", config: null },
+    ]);
+    selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: null, metadata: {}, capturedAt: new Date() }]);
+    selectQueue.push([]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.unavailable).toEqual(["Vercel"]);
+    // `partial` describes provider data, and the As-Built data did land.
+    expect(result.partial).toBe(true);
+    expect(result.foundation).toBeDefined();
+  });
+});

@@ -1,9 +1,9 @@
 "use server";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { commits, foundations, foundationViolations } from "@/lib/db/schema";
+import { commits, foundations, foundationViolations, snapshots } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { trackEvent } from "@/lib/analytics/server";
@@ -39,16 +39,78 @@ export interface FoundationViolationListRow {
 }
 
 /**
- * Dedicated Foundation Violations page: every open violation for the project,
- * uncapped. Project-scoped and authorized exactly like the dashboard read, so
- * changing the project id in the URL can never surface another project's rows.
+ * What the violations page is allowed to claim.
+ *
+ * The previous shape was `row[]`, where "no rows" had to mean both "every rule
+ * holds" and "this project was never scanned" and "you cannot see this project"
+ * - so an unscanned or unauthorized project rendered as a clean Foundation.
+ * Each state below is a claim Veben can actually back up:
+ *
+ *   unauthorized  no access; nothing is asserted about the project
+ *   no_rules      no Foundation rule applies, so there is nothing to assert
+ *   unscanned     rules apply but the project has never been captured
+ *   clean         a capture exists and no active rule has an open breach
+ *   violations    the open breaches of active rules
+ *
+ * Resuming a paused rule is not a state here: Veben cannot yet prove a scan
+ * ran after the resume, so a resumed rule's parked breach returns with the next
+ * capture rather than being asserted resolved (Group B).
+ */
+export type FoundationViolationsPageResult =
+  | { state: "unauthorized" }
+  | { state: "no_rules"; pausedRules: number }
+  | { state: "unscanned"; activeRules: number; pausedRules: number }
+  | { state: "clean"; activeRules: number; pausedRules: number; parkedByPausedRules: number }
+  | {
+      state: "violations";
+      activeRules: number;
+      pausedRules: number;
+      parkedByPausedRules: number;
+      violations: FoundationViolationListRow[];
+    };
+
+/**
+ * Dedicated Foundation Violations page: every open violation of the project's
+ * active rules, uncapped. Project-scoped and authorized exactly like the
+ * dashboard read, so changing the project id in the URL can never surface
+ * another project's rows.
+ *
+ * A paused rule's open breach is parked and excluded here: pausing means "stop
+ * telling me", not "this was resolved" (docs/20 Group A step 6). The count of
+ * parked breaches is returned so the page can disclose that they are being held
+ * rather than dropped silently.
  */
 export async function getFoundationViolationsPageAction(
   projectId: string,
-): Promise<FoundationViolationListRow[]> {
+): Promise<FoundationViolationsPageResult> {
   const userId = await requireUserId();
   const access = await getProjectWithAccess(userId, projectId);
-  if (!access) return [];
+  if (!access) return { state: "unauthorized" };
+
+  const [ruleCountRows, pausedCountRows, snapshotRows] = await Promise.all([
+    db
+      .select({ value: count() })
+      .from(foundations)
+      .where(and(eq(foundations.projectId, projectId), eq(foundations.isActive, true))),
+    db
+      .select({ value: count() })
+      .from(foundations)
+      .where(and(eq(foundations.projectId, projectId), eq(foundations.isActive, false))),
+    db
+      .select({ id: snapshots.id })
+      .from(snapshots)
+      .where(eq(snapshots.projectId, projectId))
+      .limit(1),
+  ]);
+
+  const activeRules = Number(ruleCountRows[0]?.value ?? 0);
+  const pausedRules = Number(pausedCountRows[0]?.value ?? 0);
+  if (activeRules === 0) return { state: "no_rules", pausedRules };
+
+  // A rule with no scan behind it has never been checked, so the page must not
+  // present it as holding. `scanFoundationSafely` only runs from capture and
+  // sync, both of which write a snapshot.
+  if (snapshotRows.length === 0) return { state: "unscanned", activeRules, pausedRules };
 
   const rows = await db
     .select({
@@ -61,8 +123,10 @@ export async function getFoundationViolationsPageAction(
       commitSha: foundationViolations.commitSha,
       commitMessage: commits.message,
       createdAt: foundationViolations.createdAt,
+      isActive: foundations.isActive,
     })
     .from(foundationViolations)
+    .leftJoin(foundations, eq(foundations.id, foundationViolations.foundationId))
     .leftJoin(
       commits,
       and(
@@ -78,17 +142,28 @@ export async function getFoundationViolationsPageAction(
     )
     .orderBy(desc(foundationViolations.createdAt));
 
-  return rows.map((r) => ({
-    id: r.id,
-    rule: r.rule,
-    verdict: r.verdict,
-    method: r.method,
-    summary: r.summary ?? "",
-    matchedFiles: Array.isArray(r.matchedFiles) ? (r.matchedFiles as string[]) : [],
-    commitSha: r.commitSha || null,
-    commitMessage: r.commitMessage || null,
-    createdAt: r.createdAt.toISOString(),
-  }));
+  const violations = rows
+    // `foundation_id` is null only for superseded rows, which are not `open`.
+    .filter((r) => r.isActive === true || r.isActive === null)
+    .map((r) => ({
+      id: r.id,
+      rule: r.rule,
+      verdict: r.verdict,
+      method: r.method,
+      summary: r.summary ?? "",
+      matchedFiles: Array.isArray(r.matchedFiles) ? (r.matchedFiles as string[]) : [],
+      commitSha: r.commitSha || null,
+      commitMessage: r.commitMessage || null,
+      createdAt: r.createdAt.toISOString(),
+    }));
+
+  const parkedByPausedRules = rows.length - violations.length;
+
+  // Paused breaches stay undisclosed only in the sense that they are not listed
+  // as active-rule violations; the count travels with the clean state too, so a
+  // paused breach can never be hidden behind "no open breaches".
+  if (violations.length === 0) return { state: "clean", activeRules, pausedRules, parkedByPausedRules };
+  return { state: "violations", activeRules, pausedRules, parkedByPausedRules, violations };
 }
 
 /** Blueprint page: rule list + open violation count (docs/16 §2). */
@@ -106,10 +181,14 @@ export async function getFoundationRulesAction(projectId: string): Promise<Found
     db
       .select({ id: foundationViolations.id })
       .from(foundationViolations)
+      .leftJoin(foundations, eq(foundations.id, foundationViolations.foundationId))
       .where(
         and(
           eq(foundationViolations.projectId, projectId),
           eq(foundationViolations.status, "open"),
+          // A paused rule's breach is parked, so it is not an open violation
+          // for the count next to the rule list (docs/20 Group A step 6).
+          or(eq(foundations.isActive, true), isNull(foundationViolations.foundationId)),
         ),
       )
       .limit(100),
@@ -166,6 +245,11 @@ export async function toggleFoundationRuleAction(
 /**
  * Blueprint page: delete a rule. Its open violations are marked superseded
  * so the alert history stays auditable but stops surfacing.
+ *
+ * `foundation_id` has no `ON DELETE` action, so every remaining row of this
+ * rule must be detached before the rule is deleted. Only clearing the `open`
+ * rows left the `satisfied` ones referencing a rule that no longer exists, and
+ * the delete itself then failed on the foreign key (docs/20 Group A step 6).
  */
 export async function deleteFoundationRuleAction(ruleId: string): Promise<FoundationResult> {
   const userId = await requireUserId();
@@ -178,6 +262,12 @@ export async function deleteFoundationRuleAction(ruleId: string): Promise<Founda
     .update(foundationViolations)
     .set({ status: "superseded", foundationId: null })
     .where(and(eq(foundationViolations.foundationId, ruleId), eq(foundationViolations.status, "open")));
+  // Detach the non-open rows (satisfied / already superseded) so the delete
+  // below cannot trip the foreign key.
+  await db
+    .update(foundationViolations)
+    .set({ foundationId: null })
+    .where(eq(foundationViolations.foundationId, ruleId));
   await db.delete(foundations).where(eq(foundations.id, ruleId));
   await trackEvent(APP_EVENTS.FOUNDATION_RULE_DELETED, {}, userId);
   revalidatePaths();

@@ -1,9 +1,9 @@
 "use server";
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { commits, deployments, deviations, errorGroups, foundationViolations, inspections, snapshots } from "@/lib/db/schema";
+import { commits, deployments, deviations, errorGroups, foundations, foundationViolations, inspections, snapshots } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { captureProjectSnapshot, getLatestSnapshotRow } from "@/lib/engine/capture";
@@ -94,13 +94,17 @@ export async function getAsBuiltAction(projectId: string): Promise<AsBuiltView |
 
   // Open Foundation breaches for the project. Breaches persist across
   // snapshots until the rule is satisfied, so no snapshot filter is applied.
+  // A paused rule's breach is parked and is not reported as a live breach
+  // (docs/20 Group A step 6).
   const breachRows = await db
     .select({ id: foundationViolations.id })
     .from(foundationViolations)
+    .leftJoin(foundations, eq(foundations.id, foundationViolations.foundationId))
     .where(
       and(
         eq(foundationViolations.projectId, projectId),
         eq(foundationViolations.status, "open"),
+        or(eq(foundations.isActive, true), isNull(foundationViolations.foundationId)),
       ),
     )
     .limit(50);

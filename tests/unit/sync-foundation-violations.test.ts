@@ -8,7 +8,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const { useQueue, calls, dbMock, requireUserId, getProjectWithAccess } = vi.hoisted(() => {
   const useQueue: unknown[][] = [];
-  const calls: { leftJoin?: unknown; limits: number[]; wheres: unknown[] } = { limits: [], wheres: [] };
+  const calls: {
+    leftJoins: { table: unknown; condition: unknown }[];
+    limits: number[];
+    wheres: unknown[];
+  } = { leftJoins: [], limits: [], wheres: [] };
 
   const thenable = () => ({
     then: (resolve: (v: unknown) => void) => resolve(useQueue.shift() ?? []),
@@ -23,8 +27,10 @@ const { useQueue, calls, dbMock, requireUserId, getProjectWithAccess } = vi.hois
       calls.wheres.push(c);
       return q;
     };
-    q.leftJoin = (_table: unknown, condition: unknown) => {
-      calls.leftJoin = condition;
+    q.leftJoin = (table: unknown, condition: unknown) => {
+      // The violation query joins both the rule table (active filter) and the
+      // commits table (evidence), so every join is recorded with its table.
+      calls.leftJoins.push({ table, condition });
       return q;
     };
     q.limit = (n: number) => {
@@ -62,9 +68,11 @@ vi.mock("@/lib/db/schema", () => {
       method: col("method"),
       snapshotId: col("snapshotId"),
     },
+    foundations: { id: col("id"), isActive: col("isActive"), projectId: col("projectId") },
     foundationViolations: {
       id: col("id"),
       projectId: col("projectId"),
+      foundationId: col("foundationId"),
       status: col("status"),
       rule: col("rule"),
       verdict: col("verdict"),
@@ -82,7 +90,12 @@ vi.mock("@/lib/db/access", () => ({ getProjectWithAccess }));
 vi.mock("@/lib/db/blueprint-utils", () => ({ getLatestBlueprint: vi.fn(() => Promise.resolve(null)) }));
 vi.mock("@/lib/db/upserts", () => ({ upsertCommits: vi.fn() }));
 vi.mock("@/lib/engine/foundation", () => ({ scanFoundationSafely: vi.fn() }));
-vi.mock("@/lib/engine/foundation-evaluators", () => ({ capPatchPerFile: vi.fn((p: unknown) => p) }));
+vi.mock("@/lib/engine/foundation-evidence", () => ({
+  FOUNDATION_COMMIT_WINDOW: 25,
+  buildFoundationEvidence: vi.fn(() =>
+    Promise.resolve({ scannableCommits: [], changedFilesBySha: new Map(), detailFailures: [] }),
+  ),
+}));
 vi.mock("@/lib/connectors/github", () => ({ githubConnector: {}, fetchGitHubCommitDetail: vi.fn() }));
 vi.mock("@/lib/connectors/credentials", () => ({ decryptSecret: vi.fn() }));
 vi.mock("@/lib/connectors/schemas", () => ({ GitHubRepoUrlSchema: {} }));
@@ -112,9 +125,16 @@ function collect(node: unknown, columns: string[], params: unknown[]): void {
   if (Array.isArray(n.queryChunks)) n.queryChunks.forEach((c) => collect(c, columns, params));
 }
 
-function joinColumns(): string[] {
+function commitJoinColumns(): string[] {
+  // The violation query left-joins the rule table (to exclude paused rules) and
+  // the commits table (for the message). The commit join is the one whose
+  // condition references the `sha` column.
   const columns: string[] = [];
-  collect(calls.leftJoin, columns, []);
+  for (const join of calls.leftJoins) {
+    const perJoin: string[] = [];
+    collect(join.condition, perJoin, []);
+    if (perJoin.includes("sha")) return perJoin;
+  }
   return columns;
 }
 
@@ -143,7 +163,7 @@ beforeEach(() => {
   useQueue.length = 0;
   calls.limits.length = 0;
   calls.wheres.length = 0;
-  calls.leftJoin = undefined;
+  calls.leftJoins.length = 0;
   vi.clearAllMocks();
 });
 
@@ -203,8 +223,8 @@ describe("getDriftAction Foundation violation retrieval", () => {
 
     await getDriftAction("p1");
 
-    expect(joinColumns()).toContain("sha");
-    expect(joinColumns()).toContain("projectId");
+    expect(commitJoinColumns()).toContain("sha");
+    expect(commitJoinColumns()).toContain("projectId");
   });
 
   it("caps the dashboard preview at 8 but reports the true distinct total", async () => {

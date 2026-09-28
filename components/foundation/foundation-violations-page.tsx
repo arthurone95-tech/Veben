@@ -1,6 +1,6 @@
 "use client";
 
-import { FileTextIcon, ShieldAlertIcon } from "lucide-react";
+import { CirclePauseIcon, FileTextIcon, ShieldAlertIcon, ShieldQuestionMarkIcon } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { ProjectPicker } from "@/components/dashboard/project-picker";
@@ -9,9 +9,28 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { relativeTime } from "@/lib/utils/relative-time";
-import type { FoundationViolationListRow } from "@/lib/actions/foundation";
+import type { FoundationViolationsPageResult } from "@/lib/actions/foundation";
 
 const SECTION_PATH = "/drift/foundation-violations";
+
+/** Paused rules and the breaches they are holding, disclosed rather than hidden. */
+function ParkedNote({ pausedRules, parked }: { pausedRules: number; parked: number }) {
+  if (pausedRules === 0) return null;
+  return (
+    <p
+      className="flex items-start gap-2 rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      data-testid="parked-note"
+    >
+      <CirclePauseIcon className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        {pausedRules === 1 ? "1 paused rule is" : `${pausedRules} paused rules are`} excluded from this list
+        {parked > 0
+          ? `, including ${parked} open ${parked === 1 ? "breach" : "breaches"} held back. A paused rule is not treated as satisfied, and it returns to this list on the next capture.`
+          : ". A paused rule is not treated as satisfied."}
+      </span>
+    </p>
+  );
+}
 
 /**
  * Dedicated Foundation Violations page (/drift/foundation-violations).
@@ -23,19 +42,24 @@ const SECTION_PATH = "/drift/foundation-violations";
  * one entry per violation - the Foundation rule is the unit, never the file or
  * the commit, so a rule breached by several files stays a single entry with
  * all of its evidence.
+ *
+ * Every state the action can return gets its own message. The page never
+ * renders "no violations" for a project that was never scanned, that has no
+ * rules, or that the viewer cannot access, because each of those would be a
+ * compliance claim Veben has not earned (docs/20 Group A step 6).
  */
 export function FoundationViolationsPage({
   projects,
   projectId,
   workspaceId,
   projectName,
-  violations,
+  result,
 }: {
   projects: { id: string; name: string }[];
   projectId: string | null;
   workspaceId: string | null;
   projectName: string | null;
-  violations: FoundationViolationListRow[] | null;
+  result: FoundationViolationsPageResult | null;
 }) {
   usePersistedProject({ projects, projectId, basePath: SECTION_PATH });
 
@@ -43,6 +67,10 @@ export function FoundationViolationsPage({
   if (workspaceId) params.set("ws", workspaceId);
   if (projectId) params.set("project", projectId);
   const driftHref = `/drift?${params.toString()}`;
+
+  const violations = result?.state === "violations" ? result.violations : [];
+  const pausedRules = result && result.state !== "unauthorized" ? result.pausedRules : 0;
+  const parked = result?.state === "violations" ? result.parkedByPausedRules : 0;
 
   return (
     <div>
@@ -72,11 +100,54 @@ export function FoundationViolationsPage({
             title="Select a project"
             description="Choose a project to review its Foundation violations."
           />
-        ) : violations && violations.length > 0 ? (
+        ) : !result ? (
+          <EmptyState
+            icon={<ShieldQuestionMarkIcon className="size-6" />}
+            title="Nothing to show"
+            description="Veben could not load this project's Foundation state."
+          />
+        ) : result.state === "unauthorized" ? (
+          <EmptyState
+            icon={<ShieldAlertIcon className="size-6" />}
+            title="No access"
+            description="You do not have access to this project, so Veben is not reporting its Foundation state."
+          />
+        ) : result.state === "no_rules" ? (
+          <EmptyState
+            icon={<ShieldAlertIcon className="size-6" />}
+            title="No Foundation rules"
+            description="This project has no active Foundation rule, so there is nothing to verify yet. Add a rule in the Blueprint to start checking."
+          />
+        ) : result.state === "unscanned" ? (
+          <div className="space-y-3" data-testid="state-unscanned">
+            <EmptyState
+              icon={<ShieldQuestionMarkIcon className="size-6" />}
+              title="Not checked yet"
+              description={`This project has ${
+                result.activeRules === 1 ? "1 active rule" : `${result.activeRules} active rules`
+              } but no capture yet, so Veben has not verified anything. Run a capture to check ${
+                result.activeRules === 1 ? "it" : "them"
+              }.`}
+            />
+            <ParkedNote pausedRules={pausedRules} parked={0} />
+          </div>
+        ) : result.state === "clean" ? (
+          <div className="space-y-3" data-testid="state-clean">
+            <EmptyState
+              icon={<ShieldAlertIcon className="size-6" />}
+              title="No open violations"
+              description={`This project has been captured and no active rule currently has an open breach${
+                result.activeRules === 1 ? " in its single active rule" : ` in its ${result.activeRules} active rules`
+              }.`}
+            />
+            <ParkedNote pausedRules={pausedRules} parked={result.parkedByPausedRules} />
+          </div>
+        ) : (
           <>
             <p className="text-sm text-muted-foreground" data-testid="violations-total">
               {violations.length} open {violations.length === 1 ? "violation" : "violations"}
             </p>
+            <ParkedNote pausedRules={pausedRules} parked={parked} />
             <ul className="space-y-3" data-testid="foundation-violations-list">
               {violations.map((v) => (
                 <li key={v.id}>
@@ -130,12 +201,6 @@ export function FoundationViolationsPage({
               ))}
             </ul>
           </>
-        ) : (
-          <EmptyState
-            icon={<ShieldAlertIcon className="size-6" />}
-            title="No open violations"
-            description="Every active Foundation rule currently holds for this project."
-          />
         )}
       </div>
     </div>

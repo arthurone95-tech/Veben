@@ -22,7 +22,7 @@ export default async function FoundationViolationsRoute({
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
   const projectId = project && projects.some((p) => p.id === project) ? project : null;
   const projectName = projects.find((p) => p.id === projectId)?.name ?? null;
-  const violations = projectId ? await getFoundationViolationsPageAction(projectId) : null;
+  const result = projectId ? await getFoundationViolationsPageAction(projectId) : null;
 
   return (
     <FoundationViolationsPage
@@ -31,7 +31,7 @@ export default async function FoundationViolationsRoute({
       projectId={projectId}
       workspaceId={workspaceId}
       projectName={projectName}
-      violations={violations}
+      result={result}
     />
   );
 }

@@ -401,3 +401,132 @@ describe("scanFoundationSafely", () => {
     expect(result).toEqual({ ok: true, violations: 1 });
   });
 });
+describe("scanFoundationSafely - evidence is a record, not a cache (Group A step 5)", () => {
+  it("keeps the original commit when the same rule breaches again", async () => {
+    selectQueue.push([DOCX_RULE]); // foundations
+    selectQueue.push([
+      {
+        id: "v1",
+        evidence: {
+          evaluator: "extension_denylist",
+          summary: "docs/report.docx was added with a forbidden extension.",
+          commits: [{ sha: "first", message: "chore: add report", changedFiles: ["docs/report.docx"] }],
+          matchedFiles: ["docs/report.docx"],
+          commitSha: "first",
+        },
+        matchedFiles: ["docs/report.docx"],
+        snapshotId: "snap1",
+      },
+    ]);
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+
+    expect(result).toEqual({ ok: true, violations: 0 });
+    const setValues = dbMock.update.mock.results[0].value.set.mock.calls[0][0];
+    // The row must keep naming the commit that opened it.
+    expect(setValues).not.toHaveProperty("commitSha");
+    expect(setValues.evidence.commitSha).toBe("first");
+    expect(setValues.evidence.summary).toBe("docs/report.docx was added with a forbidden extension.");
+  });
+
+  it("widens matched files and the commit list on a repeat breach", async () => {
+    selectQueue.push([DOCX_RULE]);
+    selectQueue.push([
+      {
+        id: "v1",
+        evidence: {
+          evaluator: "extension_denylist",
+          summary: "first breach",
+          commits: [{ sha: "first", message: "chore: one", changedFiles: ["a.docx"] }],
+          matchedFiles: ["a.docx"],
+          commitSha: "first",
+        },
+        matchedFiles: ["a.docx"],
+        snapshotId: "snap1",
+      },
+    ]);
+
+    await scanFoundationSafely("p1", [
+      {
+        sha: "second",
+        message: "chore: two",
+        changedFiles: ["b.docx"],
+        changedFileInfo: [
+          { filename: "b.docx", status: "added", type: "file", previousFilename: null },
+        ],
+        fileEvidenceFetched: true,
+      },
+    ]);
+
+    const setValues = dbMock.update.mock.results[0].value.set.mock.calls[0][0];
+    expect(setValues.matchedFiles).toEqual(["a.docx", "b.docx"]);
+    expect(setValues.evidence.matchedFiles).toEqual(["a.docx", "b.docx"]);
+    expect(setValues.evidence.commits.map((c: { sha: string }) => c.sha)).toEqual(["first", "second"]);
+    expect(setValues.evidence.commitSha).toBe("first");
+  });
+
+  it("does not blank commit_sha or rewrite evidence when a violation is closed", async () => {
+    selectQueue.push([DOCX_RULE]);
+    selectQueue.push([{ id: "v1" }]);
+
+    await scanFoundationSafely("p1", [
+      { sha: "clean", message: "chore: tsx only here", changedFiles: ["src/app.tsx"] },
+    ]);
+
+    const setValues = dbMock.update.mock.results[0].value.set.mock.calls[0][0];
+    // This is where the detection record used to be overwritten with an empty
+    // commit sha and a fresh, empty evidence object.
+    expect(setValues).not.toHaveProperty("commitSha");
+    expect(setValues).not.toHaveProperty("evidence");
+    expect(setValues).not.toHaveProperty("matchedFiles");
+    expect(setValues).toEqual({
+      status: "satisfied",
+      verdict: "satisfied",
+      updatedAt: expect.any(Date),
+    });
+  });
+});
+
+describe("scanFoundationSafely - a scan that could not run says so (Group A step 6)", () => {
+  it("reports an incomplete evaluation instead of a clean result for an empty window", async () => {
+    const result = await scanFoundationSafely("p1", []);
+
+    expect(result.ok).toBe(false);
+    expect(result.violations).toBe(0);
+    expect(result.error?.phase).toBe("evaluate");
+    expect(result.error?.message).toMatch(/no commits/);
+    expect(dbMock.select).not.toHaveBeenCalled();
+  });
+});
+describe("evidence gaps are not sent to the model (Group A step 4)", () => {
+  it("leaves a rule insufficient instead of asking NVIDIA to guess about unexamined files", async () => {
+    selectQueue.push([DOCX_RULE]); // foundations
+
+    const [result] = await evaluateFoundationRules("p1", [
+      {
+        sha: "unread",
+        message: "chore: something",
+        changedFiles: [], // never fetched, so nothing is actually known
+        fileEvidenceFetched: false,
+      },
+    ]);
+
+    expect(result.verdict).toBe("insufficient");
+    expect(requestFoundationVerdict).not.toHaveBeenCalled();
+    expect(result.evidence.unexaminedCommits).toEqual(["unread"]);
+    expect(result.summary).toMatch(/not examined at file level/);
+  });
+
+  it("still consults the model for a genuine ambiguity it can reason about", async () => {
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "The login flow calls a remote API.",
+    });
+
+    const [result] = await evaluateFoundationRules("p1", COMMITS);
+
+    expect(requestFoundationVerdict).toHaveBeenCalledTimes(1);
+    expect(result.verdict).toBe("violated");
+  });
+});

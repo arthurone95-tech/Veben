@@ -28,8 +28,24 @@
  * refine the call — never the reverse.
  */
 
+// Type-only: the per-file status/type vocabulary is owned by the GitHub
+// connector (the only producer of this evidence) and is never re-declared here.
+import type { CommitFileStatus, CommitFileType } from "@/lib/connectors/github";
+
 export type FoundationVerdict = "satisfied" | "violated" | "insufficient";
 export type FoundationMethod = "deterministic" | "ai";
+
+/**
+ * Per-file evidence as read from the GitHub commit detail. The status is what
+ * separates an addition from a deletion, and `previousFilename` is what makes a
+ * move distinguishable from a creation (docs/20 Group A step 1-3).
+ */
+export interface ScannableFileInfo {
+  filename: string;
+  status: CommitFileStatus;
+  type: CommitFileType;
+  previousFilename: string | null;
+}
 
 /** Minimal commit shape the evaluators can read off. */
 export interface ScannableCommit {
@@ -43,6 +59,25 @@ export interface ScannableCommit {
    * evidence" and evaluators fall back to metadata-only reasoning.
    */
   changedFileDiffs?: Record<string, string | null> | null;
+  /**
+   * Per-file status / type / rename origin for the same detail fetch. Absent
+   * when the detail was not fetched; when present, `changedFiles` is only the
+   * file list, never a statement that every entry was added.
+   */
+  changedFileInfo?: ScannableFileInfo[] | null;
+  /**
+   * Whether this commit's changed files were actually examined.
+   *
+   * `false` means the evidence is missing (the commit fell outside the bounded
+   * detail window, or its detail fetch failed). File-based intents then return
+   * `insufficient` instead of `satisfied` - "we did not look" is not "we
+   * looked and found nothing" (docs/20 Group A step 4).
+   *
+   * `undefined` means the caller did not report an evidence state, which is how
+   * commits constructed by hand (and by pre-Group A callers) are read: the
+   * caller is asserting the file list is complete.
+   */
+  fileEvidenceFetched?: boolean;
 }
 
 export interface RuleEvidenceCommit {
@@ -63,6 +98,13 @@ export interface RuleEvidence {
   matchedFiles: string[];
   /** Offending commit for "violated" results ("", otherwise). */
   commitSha: string;
+  /**
+   * SHAs of commits whose changed files were not examined and which therefore
+   * blocked a decision. Non-empty means the sampled window could not answer the
+   * rule at all, so the model must not be asked to guess from file *names* it
+   * cannot see. Absent for callers that never reported an evidence state.
+   */
+  unexaminedCommits?: string[];
 }
 
 export interface RuleResult {
@@ -467,15 +509,87 @@ export interface IntentVerdict {
   matchedFiles: string[];
 }
 
+/** A path the evaluators reason about, with the provenance of the path. */
+interface EvaluableFile {
+  path: string;
+  /** Set when the path is the destination of a move, for honest summaries. */
+  renamedFrom?: string;
+}
+
+/**
+ * The files an "added something" intent may reason about.
+ *
+ * Without GitHub's per-file status the only signal Veben had was the path
+ * itself, so a `git rm secret.py` was read as "added secret.py" and flagged a
+ * technology rule (docs/20 Group A step 3). The rules are:
+ *
+ *   removed / unchanged  excluded - nothing was added; these commits are not
+ *                        evidence of a breach in either direction
+ *   dir                  excluded - a directory carries no content and no
+ *                        extension, so classifying it would invent a signal
+ *   renamed / copied     evaluated on the path the file now occupies (that is
+ *                        what the repository holds), with the origin kept only
+ *                        so the summary can name it
+ *   added / modified /   evaluated normally
+ *   changed
+ *
+ * A rename is deliberately NOT re-evaluated on its origin path: the file
+ * already existed, so re-flagging it would report a pre-existing condition as
+ * a new breach.
+ */
+function filesAddedBy(commit: ScannableCommit): EvaluableFile[] {
+  const detail = commit.changedFileInfo;
+  if (!detail) {
+    // No per-file status was reported: the caller's list is all we have, and
+    // treating it as additions is the historical contract.
+    return (commit.changedFiles ?? []).filter(Boolean).map((path) => ({ path }));
+  }
+  const out: EvaluableFile[] = [];
+  for (const f of detail) {
+    if (!f?.filename) continue;
+    if (f.status === "removed" || f.status === "unchanged") continue;
+    if (f.type === "dir") continue;
+    out.push(
+      f.status === "renamed" && f.previousFilename
+        ? { path: f.filename, renamedFrom: f.previousFilename }
+        : { path: f.filename },
+    );
+  }
+  return out;
+}
+
+/**
+ * True when this commit's changed files were actually examined. See
+ * `ScannableCommit.fileEvidenceFetched`.
+ */
+function fileEvidenceExamined(commit: ScannableCommit): boolean {
+  return commit.fileEvidenceFetched === undefined ? true : commit.fileEvidenceFetched;
+}
+
+/** Human phrasing for a file in a summary ("src/a.py", "src/a.py, moved from old/a.py"). */
+function describeFile(file: EvaluableFile): string {
+  return file.renamedFrom ? `${file.path} (moved from ${file.renamedFrom})` : file.path;
+}
+
 function evaluateIntentForCommit(intent: EvaluatorIntent, commit: ScannableCommit): IntentVerdict {
-  const files = (commit.changedFiles ?? []).filter(Boolean);
+  // A commit-message rule is decidable from the message alone, so a missing
+  // file list must not downgrade it.
+  if (intent.kind !== "message_rule" && !fileEvidenceExamined(commit)) {
+    return {
+      verdict: "insufficient",
+      summary: "the changed files of this commit were not examined, so no add-intent signal is available.",
+      matchedFiles: [],
+    };
+  }
+
+  const files = intent.kind === "message_rule" ? [] : filesAddedBy(commit);
   switch (intent.kind) {
     case "technology_allowlist": {
       const allowed = new Set(intent.allowedTechnologies);
-      const foreign: string[] = [];
+      const foreign: EvaluableFile[] = [];
       let ambiguous = false;
       for (const file of files) {
-        const cls = classifyFile(file);
+        const cls = classifyFile(file.path);
         if (cls.technology) {
           if (!allowed.has(cls.technology)) foreign.push(file);
         } else if (cls.binaryKind) {
@@ -487,8 +601,8 @@ function evaluateIntentForCommit(intent: EvaluatorIntent, commit: ScannableCommi
       if (foreign.length > 0) {
         return {
           verdict: "violated",
-          summary: `added files outside the allowed technology (${intent.allowedTechnologies.join(", ")}): ${foreign.join(", ")}.`,
-          matchedFiles: foreign,
+          summary: `added files outside the allowed technology (${intent.allowedTechnologies.join(", ")}): ${foreign.map(describeFile).join(", ")}.`,
+          matchedFiles: foreign.map((f) => f.path),
         };
       }
       if (ambiguous) {
@@ -502,49 +616,65 @@ function evaluateIntentForCommit(intent: EvaluatorIntent, commit: ScannableCommi
     }
     case "technology_denylist": {
       const denied = new Set(intent.deniedTechnologies);
-      const bad: string[] = [];
+      const bad: EvaluableFile[] = [];
       for (const file of files) {
-        const cls = classifyFile(file);
+        const cls = classifyFile(file.path);
         if (cls.technology && denied.has(cls.technology)) bad.push(file);
       }
       if (bad.length > 0) {
-        return { verdict: "violated", summary: `added prohibited code files (${intent.deniedTechnologies.join(", ")}): ${bad.join(", ")}.`, matchedFiles: bad };
+        return {
+          verdict: "violated",
+          summary: `added prohibited code files (${intent.deniedTechnologies.join(", ")}): ${bad.map(describeFile).join(", ")}.`,
+          matchedFiles: bad.map((f) => f.path),
+        };
       }
       return { verdict: "satisfied", summary: "no added file is written in a prohibited language.", matchedFiles: [] };
     }
     case "binary_denylist": {
       const denied = new Set(intent.binaryKinds);
-      const bad: string[] = [];
+      const bad: EvaluableFile[] = [];
       for (const file of files) {
-        const cls = classifyFile(file);
+        const cls = classifyFile(file.path);
         if (cls.binaryKind && denied.has(cls.binaryKind)) bad.push(file);
       }
       if (bad.length > 0) {
-        return { verdict: "violated", summary: `added disallowed binary files: ${bad.join(", ")}.`, matchedFiles: bad };
+        return {
+          verdict: "violated",
+          summary: `added disallowed binary files: ${bad.map(describeFile).join(", ")}.`,
+          matchedFiles: bad.map((f) => f.path),
+        };
       }
       return { verdict: "satisfied", summary: "no disallowed binary files were added.", matchedFiles: [] };
     }
     case "extension_denylist": {
       const denied = new Set(intent.extensions);
-      const bad: string[] = [];
+      const bad: EvaluableFile[] = [];
       for (const file of files) {
-        if (denied.has(extensionOf(file))) bad.push(file);
+        if (denied.has(extensionOf(file.path))) bad.push(file);
       }
       if (bad.length > 0) {
-        return { verdict: "violated", summary: `added files with a forbidden extension (${[...denied].join(", ")}): ${bad.join(", ")}.`, matchedFiles: bad };
+        return {
+          verdict: "violated",
+          summary: `added files with a forbidden extension (${[...denied].join(", ")}): ${bad.map(describeFile).join(", ")}.`,
+          matchedFiles: bad.map((f) => f.path),
+        };
       }
       return { verdict: "satisfied", summary: "no added file has a forbidden extension.", matchedFiles: [] };
     }
     case "secret_denylist": {
-      const bad: string[] = [];
+      const bad: EvaluableFile[] = [];
       let undecidable = false;
       for (const file of files) {
-        const ev = secretEvidenceForFile(file, commit.changedFileDiffs?.[file] ?? null);
+        const ev = secretEvidenceForFile(file.path, commit.changedFileDiffs?.[file.path] ?? null);
         if (ev.hit && !ev.ambiguous) bad.push(file);
         else if (ev.ambiguous) undecidable = true;
       }
       if (bad.length > 0) {
-        return { verdict: "violated", summary: "committed files that look like real credentials: " + bad.join(", ") + ".", matchedFiles: bad };
+        return {
+          verdict: "violated",
+          summary: "committed files that look like real credentials: " + bad.map(describeFile).join(", ") + ".",
+          matchedFiles: bad.map((f) => f.path),
+        };
       }
       if (undecidable) {
         return { verdict: "insufficient", summary: "changed a file whose name hints at secrets but could be code about secrets.", matchedFiles: [] };
@@ -603,12 +733,20 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
   const matchedFiles = new Set<string>();
   const flagged = new Set<string>(); // shas of commits that motivated the verdict
   const undecidedShas: string[] = [];
+  const unexaminedShas: string[] = [];
   const partSummaries: string[] = [];
 
   for (const commit of commits) {
     let commitVerdict: FoundationVerdict = "satisfied";
     const commitFiles = new Set<string>();
     const commitParts: string[] = [];
+    // A rule that inspects changed files cannot be answered from a commit whose
+    // file list was never fetched. Record the sha so the caller can tell "the
+    // window could not see this" apart from "the window saw it and it was
+    // ambiguous", and refuse to let the gap be filled by a guess.
+    if (intents.some((i) => i.kind !== "message_rule") && !fileEvidenceExamined(commit)) {
+      unexaminedShas.push(commit.sha);
+    }
     for (const intent of intents) {
       const r = evaluateIntentForCommit(intent, commit);
       commitVerdict = worstVerdict(commitVerdict, r.verdict);
@@ -621,7 +759,11 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
       commitFiles.forEach((f) => matchedFiles.add(f));
     }
     if (commitVerdict === "satisfied" || commitVerdict === "violated") {
-      partSummaries.push(commitParts[Math.min(commitParts.length - 1, 0)] ?? "");
+      // The last evaluator that spoke for this commit: earlier intents may have
+      // returned no summary, so the tail is the one that decided the commit.
+      // (This used to be `Math.min(len - 1, 0)`, which always resolved to index
+      // 0 and reported a satisfied intent's sentence for a violation.)
+      partSummaries.push(commitParts[commitParts.length - 1] ?? "");
     }
     verdict = worstVerdict(verdict, commitVerdict);
   }
@@ -630,6 +772,9 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
     summary = summary || `A recent commit breaches the rule "${rule}".`;
   } else if (verdict === "insufficient") {
     summary = "The changed signals are not enough to confirm whether this rule was breached. ";
+    if (unexaminedShas.length > 0) {
+      summary += `${unexaminedShas.length} of ${commits.length} sampled commits were not examined at file level, so this rule could not be decided.`;
+    }
   } else {
     summary = "No committed change breaches this rule.";
   }
@@ -644,10 +789,14 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
     summary,
     evidence: {
       evaluator: intents.map((i) => i.kind).join("+"),
-      summary: partSummaries.filter(Boolean).slice(0, 3).join(" "),
+      // Every decided commit contributes its own sentence. The previous
+      // `.slice(0, 3)` silently dropped the commits that came after the third,
+      // so the stored evidence contradicted the stored verdict.
+      summary: partSummaries.filter(Boolean).join(" "),
       commits: relevantCommits.length > 0 ? relevantCommits : commits.map(toEvidenceCommit),
       matchedFiles: [...matchedFiles],
       commitSha: commits.find((c) => flagged.has(c.sha))?.sha ?? "",
+      ...(unexaminedShas.length > 0 ? { unexaminedCommits: unexaminedShas } : {}),
     },
   };
 }

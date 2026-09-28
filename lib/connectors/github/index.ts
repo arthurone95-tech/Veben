@@ -7,6 +7,7 @@ import type {
   RawData,
   TokenResult,
 } from "../types";
+import { z } from "zod";
 import { NormalizedShapeSchema, GitHubRepoUrlSchema } from "../schemas";
 import { ApiError } from "../errors";
 
@@ -150,26 +151,116 @@ export const githubConnector: ConnectorInterface = {
   },
 };
 
-/** A file changed by a commit, with the diff excerpt (Code node of the trace). */
+/**
+ * A file changed by a commit, with the diff excerpt (Code node of the trace).
+ *
+ * `status`, `type`, and `previousFilename` are the signals the Foundation
+ * evaluators need to tell an addition from a deletion and a move from a
+ * creation. They used to be discarded at this boundary, so a `git rm` looked
+ * exactly like a `git add` (docs/20 Group A step 1).
+ */
 export interface CommitFileInfo {
   filename: string;
-  status: string;
+  status: CommitFileStatus;
+  /** "file" | "dir" | "submodule" | "symlink" - directories carry no content. */
+  type: CommitFileType;
+  /** Set only for `renamed`: where the file came from. */
+  previousFilename: string | null;
   additions: number;
   deletions: number;
   patch: string | null;
 }
 
+/** GitHub's documented `files[].status` values. */
+export const COMMIT_FILE_STATUSES = [
+  "added",
+  "removed",
+  "modified",
+  "renamed",
+  "copied",
+  "changed",
+  "unchanged",
+] as const;
+export type CommitFileStatus = (typeof COMMIT_FILE_STATUSES)[number];
+
+/** GitHub's documented `files[].type` values. */
+export const COMMIT_FILE_TYPES = ["file", "dir", "submodule", "symlink"] as const;
+export type CommitFileType = (typeof COMMIT_FILE_TYPES)[number];
+
+/**
+ * Validated shape of one entry in the commit-detail `files` array.
+ *
+ * `filename` is the only field that must be present: it is the identity of the
+ * entry, and an entry without it cannot be reasoned about. Every other field is
+ * tolerant, because GitHub omits `patch` for binary blobs and truncates it for
+ * large ones, and because an unrecognized enum value (a new status) must degrade
+ * to "changed"/"file" rather than fail a scan the app already performed.
+ * Status therefore never silently means "added".
+ */
+export const CommitFileInfoSchema = z.object({
+  filename: z.string().min(1),
+  status: z.enum(COMMIT_FILE_STATUSES).catch("changed"),
+  type: z.enum(COMMIT_FILE_TYPES).catch("file"),
+  previous_filename: z.string().min(1).nullable().optional(),
+  additions: z.number().catch(0),
+  deletions: z.number().catch(0),
+  patch: z.string().nullable().optional(),
+});
+
+/**
+ * Validated shape of the commit-detail response (docs/04 Validation).
+ *
+ * `files` is required, not defaulted: GitHub always returns it, so its absence
+ * means the response is not a commit detail at all. Defaulting it to `[]` would
+ * hand the evaluators "this commit changed nothing" for a response that was
+ * never read.
+ */
+export const GitHubCommitDetailSchema = z.object({
+  files: z.array(z.unknown()),
+});
+
+function toCommitFileInfo(raw: unknown): CommitFileInfo | null {
+  const parsed = CommitFileInfoSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const f = parsed.data;
+  return {
+    filename: f.filename,
+    status: f.status,
+    type: f.type,
+    previousFilename: f.previous_filename ?? null,
+    additions: f.additions,
+    deletions: f.deletions,
+    patch: f.patch ?? null,
+  };
+}
+
 /**
  * Fetch a single commit's changed files (read-only; docs/07 §3). Used by the
- * Inspect "Code" node. Patch excerpts are capped by the caller before storage.
+ * Inspect "Code" node and by the Foundation evidence builder. Patch excerpts
+ * are capped by the caller before storage.
+ *
+ * The response is validated at this boundary. A shape Veben cannot read is an
+ * error, never an empty file list: an empty list would be indistinguishable
+ * from "this commit touched nothing", which is exactly the false-clean signal
+ * that made Foundation scanning lie (docs/20 Group A step 1).
  */
 export async function fetchGitHubCommitDetail(
   accessToken: string,
   repo: { owner: string; repo: string },
   sha: string,
 ): Promise<CommitFileInfo[]> {
-  const res = await githubGet<{ files?: CommitFileInfo[] }>(`/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(sha)}`, accessToken);
-  return res.files ?? [];
+  const res = await githubGet<unknown>(
+    `/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(sha)}`,
+    accessToken,
+  );
+  const parsed = GitHubCommitDetailSchema.safeParse(res);
+  if (!parsed.success) {
+    // A plain Error, not ApiError: the request succeeded, so there is no
+    // provider status to report. The message is a fixed string, so nothing
+    // from the response body can reach a log or a stored diagnostic.
+    throw new Error("GitHub returned a commit-detail response Veben could not read.");
+  }
+  return parsed.data.files.map(toCommitFileInfo).filter((f): f is CommitFileInfo => f !== null);
 }
 
 export { GitHubRepoUrlSchema };

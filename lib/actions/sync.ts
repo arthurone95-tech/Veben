@@ -1,22 +1,22 @@
 "use server";
 
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { commits as commitsTable, connectorCredentials, deviations, foundationViolations, snapshots } from "@/lib/db/schema";
-import { scanFoundationSafely } from "@/lib/engine/foundation";
+import { commits as commitsTable, connectorCredentials, deviations, foundations, foundationViolations, snapshots } from "@/lib/db/schema";
+import { scanFoundationSafely, type FoundationScanResult } from "@/lib/engine/foundation";
 import type { FoundationMethod, FoundationVerdict } from "@/lib/engine/foundation-evaluators";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
 import { upsertCommits } from "@/lib/db/upserts";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
-import { githubConnector, fetchGitHubCommitDetail, type CommitFileInfo } from "@/lib/connectors/github";
+import { githubConnector, fetchGitHubCommitDetail } from "@/lib/connectors/github";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
 import { decryptSecret } from "@/lib/connectors/credentials";
 import { friendlyProviderMessage } from "@/lib/connectors/errors";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
 import { computeDeviation, deviationForMessages } from "@/lib/engine/deviation-v2";
-import { capPatchPerFile } from "@/lib/engine/foundation-evaluators";
+import { buildFoundationEvidence, FOUNDATION_COMMIT_WINDOW } from "@/lib/engine/foundation-evidence";
 import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 
@@ -97,7 +97,10 @@ type SyncErrorCode =
  */
 export async function syncProjectAction(
   projectId: string,
-): Promise<{ ok: true; deviation: number; band: DeviationBand; commits: number } | { ok: false; code: SyncErrorCode; error: string }> {
+): Promise<
+  | { ok: true; deviation: number; band: DeviationBand; commits: number; foundation: FoundationScanResult }
+  | { ok: false; code: SyncErrorCode; error: string }
+> {
   const userId = await requireUserId();
   const access = await getProjectWithAccess(userId, projectId);
   if (!access) return { ok: false, code: "unauthorized", error: "Project not found." };
@@ -126,35 +129,26 @@ export async function syncProjectAction(
 
   let raw;
   try {
-    raw = await githubConnector.fetchData({ repo: repo.data, accessToken: token, perPage: 25 });
+    raw = await githubConnector.fetchData({ repo: repo.data, accessToken: token, perPage: FOUNDATION_COMMIT_WINDOW });
   } catch (err) {
     return { ok: false, code: "github_error", error: friendlyProviderMessage(err, { provider: "github" }) };
   }
   const normalized = githubConnector.normalize(raw);
   const commits = normalized.commits ?? [];
 
-  // Enrich changed-file metadata so the deterministic Foundation evaluators
-  // can reason about the sync window's file paths/extensions (docs/14 #65),
-  // and thread the already-fetched bounded per-file diff excerpts for the
-  // secret evaluator (docs/14 #66). Detail failures are tolerated like a
-  // partial capture: unaffected commits simply keep their (possibly empty)
-  // file list and no diff evidence.
-  const detailResults = await Promise.allSettled(
-    commits.slice(0, 5).map(async (c) => {
-      const info = await fetchGitHubCommitDetail(token, repo.data, c.sha);
-      return { sha: c.sha, info };
-    }),
+  // One shared evidence build (docs/20 Group A step 2). The deterministic
+  // Foundation evaluators reason about the changed-file paths, the bounded
+  // per-file diff excerpts (docs/14 #66), and GitHub's per-file status, so a
+  // deletion can no longer be read as an addition. Detail failures are tolerated
+  // like any other enrichment: those commits are reported as unexamined
+  // (insufficient) rather than as satisfied.
+  const evidence = await buildFoundationEvidence(commits, (sha) =>
+    fetchGitHubCommitDetail(token, repo.data, sha),
   );
-  const fulfilledDetails = detailResults
-    .filter((r): r is PromiseFulfilledResult<{ sha: string; info: CommitFileInfo[] }> => r.status === "fulfilled")
-    .map((r) => r.value);
-  const filesBySha = new Map(fulfilledDetails.map((r) => [r.sha, r.info.map((f) => f.filename)] as const));
-  const diffsBySha = new Map(
-    fulfilledDetails.map(
-      (r) => [r.sha, Object.fromEntries(r.info.map((f) => [f.filename, capPatchPerFile(f.patch)] as const))] as const,
-    ),
-  );
-  const commitsWithFiles = commits.map((c) => ({ ...c, changed_files: filesBySha.get(c.sha) ?? c.changed_files }));
+  const commitsWithFiles = commits.map((c) => {
+    const files = evidence.changedFilesBySha.get(c.sha);
+    return files ? { ...c, changed_files: files } : c;
+  });
 
   // Persist normalized commits so As-Built's Recent Commits shows them
   // immediately (previously they only lived inside the snapshot metadata).
@@ -181,20 +175,11 @@ export async function syncProjectAction(
     method,
   });
 
-  await scanFoundationSafely(
-    projectId,
-    commitsWithFiles.map((c) => ({
-      sha: c.sha,
-      message: c.message,
-      changedFiles: c.changed_files,
-      changedFileDiffs: diffsBySha.get(c.sha) ?? null,
-    })),
-    snapshot.id,
-  );
+  const foundation = await scanFoundationSafely(projectId, evidence.scannableCommits, snapshot.id);
 
   await trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
   revalidatePath("/drift");
-  return { ok: true, deviation: score, band, commits: commits.length };
+  return { ok: true, deviation: score, band, commits: commits.length, foundation };
 }
 
 interface LatestDeviationRow {
@@ -287,9 +272,17 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     commits = parsedCommits.map((c, i) => ({ ...c, band: bandFromScore(scores[i] ?? null, activeMethod) }));
   }
 
-  const openViolationsWhere = and(
+  // A paused rule is parked, not satisfied: its open breach must stop being
+  // reported as a live alert, but the row itself stays untouched (docs/20
+  // Group A step 6). `foundation_id` is null only for superseded rows, which
+  // are not `open`, so the OR keeps them harmless either way.
+  const activeViolationWhere = and(
     eq(foundationViolations.projectId, projectId),
     eq(foundationViolations.status, "open"),
+    or(
+      eq(foundations.isActive, true),
+      isNull(foundationViolations.foundationId),
+    ),
   );
 
   // Compact preview for the dashboard card. The commit lookup is constrained
@@ -311,6 +304,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
       createdAt: foundationViolations.createdAt,
     })
     .from(foundationViolations)
+    .leftJoin(foundations, eq(foundations.id, foundationViolations.foundationId))
     .leftJoin(
       commitsTable,
       and(
@@ -318,7 +312,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
         eq(commitsTable.projectId, foundationViolations.projectId),
       ),
     )
-    .where(openViolationsWhere)
+    .where(activeViolationWhere)
     .orderBy(desc(foundationViolations.createdAt))
     .limit(DRIFT_VIOLATION_PREVIEW);
 
@@ -327,7 +321,8 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
   const [violationCountRow] = await db
     .select({ value: count() })
     .from(foundationViolations)
-    .where(openViolationsWhere);
+    .leftJoin(foundations, eq(foundations.id, foundationViolations.foundationId))
+    .where(activeViolationWhere);
   const violationsTotal = Number(violationCountRow?.value ?? 0);
 
   // One card per violation row, whatever the join returns.
