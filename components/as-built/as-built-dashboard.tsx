@@ -72,6 +72,16 @@ export function AsBuiltDashboard({
     return `/as-built/${section}?${params.toString()}`;
   };
 
+  // Carries `ws` as well as `project`. A project id alone lets the target route
+  // fall back to the persisted workspace, which can be a different one, so the
+  // link would land on another project's Foundation alerts.
+  const driftHref = (() => {
+    const params = new URLSearchParams();
+    if (workspaceId) params.set("ws", workspaceId);
+    if (projectId) params.set("project", projectId);
+    return `/drift?${params.toString()}`;
+  })();
+
   async function handleCapture() {
     if (!projectId) return;
     setCapturing(true);
@@ -143,7 +153,7 @@ export function AsBuiltDashboard({
       {asBuilt.foundationBreaches > 0 ? (
         <StatusBanner tone="error">
           {asBuilt.foundationBreaches} open Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} —{" "}
-          <a href={`/drift?project=${projectId}`} className="font-medium underline underline-offset-2">
+          <a href={driftHref} className="font-medium underline underline-offset-2">
             see Drift
           </a>
           .

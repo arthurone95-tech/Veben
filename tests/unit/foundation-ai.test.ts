@@ -54,6 +54,14 @@ describe("buildFoundationVerdictMessages", () => {
     expect(m.system).toContain("insufficient");
   });
 
+  it("asks for a commit or file to back a violation", () => {
+    // A violation the model cannot point at is rejected by the engine, so the
+    // prompt has to ask for the attribution explicitly.
+    const m = buildFoundationVerdictMessages("never commit api keys", COMMITS);
+    expect(m.system).toContain("commitSha");
+    expect(m.system).toContain("matchedFiles");
+  });
+
   it("truncates long rules, messages, and file lists", () => {
     const longRule = "x".repeat(500);
     const longCommit = {
@@ -108,6 +116,30 @@ describe("extractFoundationVerdict", () => {
       JSON.stringify({ verdict: "violated", summary: "s".repeat(900) }),
     );
     expect(verdict.summary).toHaveLength(500);
+  });
+
+  it("keeps the commit and files a violation names", () => {
+    const verdict = extractFoundationVerdict(
+      JSON.stringify({
+        verdict: "violated",
+        summary: "a credential was committed",
+        commitSha: "abcdef1",
+        matchedFiles: ["services/gateway/.env.production"],
+      }),
+    );
+    expect(verdict).toEqual({
+      verdict: "violated",
+      summary: "a credential was committed",
+      commitSha: "abcdef1",
+      matchedFiles: ["services/gateway/.env.production"],
+    });
+  });
+
+  it("ignores an empty or malformed attribution", () => {
+    const verdict = extractFoundationVerdict(
+      JSON.stringify({ verdict: "violated", summary: "s", commitSha: "  ", matchedFiles: [] }),
+    );
+    expect(verdict).toEqual({ verdict: "violated", summary: "s" });
   });
 });
 

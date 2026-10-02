@@ -27,7 +27,14 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 
 /** Blueprint: maintain the non-negotiable Foundation rules (docs/16 §2). */
-export function FoundationRulesCard({ projectId }: { projectId: string }) {
+export function FoundationRulesCard({
+  projectId,
+  workspaceId = null,
+}: {
+  projectId: string;
+  /** Carried into the Drift link so it cannot fall back to another workspace. */
+  workspaceId?: string | null;
+}) {
   const [data, setData] = React.useState<FoundationRulesView | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [input, setInput] = React.useState("");
@@ -101,6 +108,16 @@ export function FoundationRulesCard({ projectId }: { projectId: string }) {
   const rules = data?.rules ?? [];
   const openViolations = data?.openViolations ?? 0;
 
+  // Carries `ws` as well as `project`. With only the project id, the Drift route
+  // resolves the workspace from the persisted cookie and can land on a
+  // different workspace's project.
+  const driftHref = (() => {
+    const params = new URLSearchParams();
+    if (workspaceId) params.set("ws", workspaceId);
+    if (projectId) params.set("project", projectId);
+    return `/drift?${params.toString()}`;
+  })();
+
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0">
@@ -118,7 +135,7 @@ export function FoundationRulesCard({ projectId }: { projectId: string }) {
             variant="destructive"
             size="sm"
             nativeButton={false}
-            render={<a href={`/drift?project=${projectId}`} />}
+            render={<a href={driftHref} />}
           >
             {openViolations} open alert{openViolations === 1 ? "" : "s"}
           </Button>

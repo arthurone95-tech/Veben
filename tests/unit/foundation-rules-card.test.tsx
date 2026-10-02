@@ -86,4 +86,15 @@ describe("FoundationRulesCard", () => {
     const link = await screen.findByRole("button", { name: "3 open alerts" });
     expect(link.getAttribute("href")).toBe("/drift?project=p1");
   });
+
+  it("carries the workspace into the Drift link", async () => {
+    actions.getFoundationRulesAction.mockResolvedValue({ rules: [], openViolations: 3 });
+
+    render(<FoundationRulesCard projectId="p1" workspaceId="ws1" />);
+
+    // With only the project id, the Drift route resolves the workspace from the
+    // persisted cookie and can land on a different workspace's project.
+    const link = await screen.findByRole("button", { name: "3 open alerts" });
+    expect(link.getAttribute("href")).toBe("/drift?ws=ws1&project=p1");
+  });
 });

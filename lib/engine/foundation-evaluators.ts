@@ -99,12 +99,60 @@ export interface RuleEvidence {
   /** Offending commit for "violated" results ("", otherwise). */
   commitSha: string;
   /**
+   * The oldest examined commit that *added* one of `matchedFiles`, which is what
+   * `foundation_violations.first_commit_sha` stores and what the resolution pass's
+   * ancestry floor compares against.
+   *
+   * This is deliberately not `commitSha`. `commitSha` is the newest flagged
+   * commit - the one whose scan opened the row - and on the real project that
+   * was the tip of a backup branch `main` did not contain, so the floor refused
+   * to decide anything (docs/14 entry 80). The floor needs the commit that
+   * *introduced* the offending path, which is a commit the project actually
+   * ships.
+   *
+   * `null` when the window carries no per-file status, or when no examined
+   * commit added any of the matched files. The anchor is proof, so a value that
+   * cannot be established is recorded as absent rather than filled with a
+   * plausible guess; a null anchor makes the violation unresolvable by a pass,
+   * which is the safe direction, and it is distinguishable from a resolved one.
+   */
+  firstBreachCommitSha: string | null;
+  /**
    * SHAs of commits whose changed files were not examined and which therefore
    * blocked a decision. Non-empty means the sampled window could not answer the
    * rule at all, so the model must not be asked to guess from file *names* it
    * cannot see. Absent for callers that never reported an evidence state.
    */
   unexaminedCommits?: string[];
+  /**
+   * The branch states a repository-wide detection examined.
+   *
+   * Present only when detection read the repository rather than a commit window.
+   * This is what keeps *one rule = one open violation cycle* true while still
+   * recording that the breach lived on three branches: the branches are evidence
+   * attached to the single row, not rows of their own. Names and shas only, never
+   * content, which is the same privacy contract the resolution proof follows.
+   *
+   * Absent for a commit-window detection, which had no branch list to report.
+   */
+  branches?: {
+    name: string;
+    commitSha: string;
+    treeSha: string | null;
+    isDefault: boolean;
+    readable: boolean;
+  }[];
+  /**
+   * False when the repository-wide pass could not read the whole repository, so
+   * the absence of a breach was never established.
+   *
+   * Recorded on the evidence so a `satisfied` result that somehow carries it can
+   * be read as the contradiction it is. Absent means the pass had no coverage
+   * claim to make.
+   */
+  coverageComplete?: boolean;
+  /** The code explaining an `insufficient` repository-wide verdict. */
+  unknownBecause?: string | null;
 }
 
 export interface RuleResult {
@@ -232,13 +280,21 @@ const NEUTRAL_EXTENSIONS = new Set([
   "mustache", "hbs", "pug", "twig", "graphql",
 ]);
 
-interface FileClass {
+/**
+ * How a path classifies against the detection vocabulary.
+ *
+ * Exported so the current-state predicates (Group B step 10) reason about a path
+ * with the *same* table the add-intent evaluators use. Duplicating the
+ * vocabulary would let detection and resolution disagree about what a `.py` is,
+ * which would mean a rule could be flagged by one and cleared by the other.
+ */
+export interface FileClass {
   technology?: TechnologyId;
   binaryKind?: BinaryKind;
   neutral?: boolean;
 }
 
-function classifyFile(path: string): FileClass {
+export function classifyFile(path: string): FileClass {
   const ext = extensionOf(path);
   for (const id of Object.keys(TECH_EXTENSIONS) as TechnologyId[]) {
     if (TECH_EXTENSIONS[id].includes(ext)) return { technology: id };
@@ -311,6 +367,58 @@ function isEnvFile(basename: string): boolean {
 function isTemplateLikePath(parts: string[]): boolean {
   const haystack = parts.join(" ").toLowerCase();
   return TEMPLATE_MARKERS.some((m) => haystack.includes(m));
+}
+
+/**
+ * Whether a path is a template/example rather than a real credential holder.
+ *
+ * Exported so the current-state predicate (Group B step 10) excludes the same
+ * files detection excludes. A second list here would let `.env.example` be
+ * ignored by resolution and flagged by detection, which is the disagreement
+ * that lets a rule be cleared by one path and reported by the other.
+ */
+export function isTemplateLikeFilePath(path: string): boolean {
+  return isTemplateLikePath(path.toLowerCase().split("/"));
+}
+
+/**
+ * The binary-kind phrase vocabulary detection matches against.
+ *
+ * Exported for the step 10 eligibility guard. Detection matches these phrases
+ * as whole words (`hasPhraseAsWord`), so "The project must be well documented"
+ * no longer parses as a `binary_denylist` for the `document` kind - it parsed
+ * that way until docs/14 entry 80, and every such rule then produced a real
+ * compliance violation for a `.doc` or `.pdf` file merely existing.
+ *
+ * The guard still needs the vocabulary to re-check its own match, because a
+ * guard that shares the parser's matching rule cannot catch the parser being
+ * wrong about which family a rule belongs to.
+ */
+export const BINARY_PHRASE_VOCABULARY: ReadonlyArray<{ phrases: string[]; kinds: BinaryKind[] }> =
+  BINARY_PHRASES;
+
+/**
+ * Whether `phrase` occurs in `text` as a standalone word rather than as a
+ * substring of a longer word.
+ *
+ * The boundary is "not a Unicode letter or digit", and nothing else counts as
+ * part of a word. An earlier version also excluded `.`, `+` and `#` from the
+ * boundary characters, on the theory that a phrase could abut them - which is
+ * true for a technology alias like "c++" and false for ordinary prose, where a
+ * rule almost always ends in a full stop: "Do not commit any documents." put
+ * "." immediately after the phrase, so the phrase was read as *not* a whole
+ * word and a genuine document denial stopped being detected at all. Matching
+ * this way is only sound for vocabulary of plain words; a phrase that itself
+ * begins or ends with punctuation needs its own matcher.
+ *
+ * Detection and the step 10 eligibility guard both call this, so the two agree
+ * by construction. That agreement is the point: the guard's job is to re-check
+ * the parser's family decision, and it cannot do that with a different
+ * definition of "word" than the parser used.
+ */
+export function phraseOccursAsWord(text: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:[^\\p{L}\\p{N}]|$)`, "iu").test(text);
 }
 
 // ---------------------------------------------------------------------------
@@ -426,8 +534,36 @@ function textOf(tokens: string[]): string {
   return ` ${tokens.join(" ")} `;
 }
 
+/**
+ * Substring match over the credential vocabulary.
+ *
+ * Deliberately a substring match, and deliberately not the same function as
+ * `hasPhraseAsWord`. The two vocabularies have opposite error directions:
+ *
+ * - Missing a credential phrase means a rule about secrets stops being scanned
+ *   as a secret rule, which is a safety regression. Erring toward matching more
+ *   rules is the cheap way to err here, so a plural ("passwords") keeps matching
+ *   the singular ("password") and a longer word containing a credential term is
+ *   still read as a credential rule.
+ * - Matching a binary phrase as a substring means a rule is read as a decidable
+ *   path family, and a *correct* path predicate then reports compliance
+ *   violations that the user never asked about. "documented" contains "document",
+ *   so "The project must be well documented" became a ban on `.doc` files.
+ *
+ * So the credential vocabulary keeps `includes` on purpose. The binary
+ * vocabulary uses `hasPhraseAsWord`.
+ */
 function hasPhrase(lower: string, phrases: string[]): boolean {
   return phrases.some((p) => lower.includes(p));
+}
+
+/**
+ * Whether any phrase occurs as a standalone word rather than inside a longer
+ * word. Used for the binary vocabulary, where a substring match manufactures
+ * false violations out of ordinary English.
+ */
+function hasPhraseAsWord(lower: string, phrases: string[]): boolean {
+  return phrases.some((p) => phraseOccursAsWord(lower, p));
 }
 
 const ONLY_RESTRICTION = /(?:\s|^)(?:only|exclusively|solely|purely)(?:\s|$)/;
@@ -477,10 +613,28 @@ export function parseRuleIntents(rule: string): EvaluatorIntent[] {
   }
 
   // Binary artifact denials: "no binary files", "no documents in the repo".
+  //
+  // One intent for the whole vocabulary, not one per matching entry. A rule that
+  // names two kinds ("no binary documents") matched two entries and produced two
+  // `binary_denylist` intents whose verdicts disagreed about what the rule
+  // forbade - one claiming every binary kind, the other only documents. The
+  // aggregate was still right, but the recorded proof described a broader rule
+  // than the user wrote. The kinds are unioned, which is the faithful reading:
+  // the rule denies what each of its own words denies.
+  const binaryKinds = new Set<BinaryKind>();
   for (const bin of BINARY_PHRASES) {
-    if (hasPhrase(lower, bin.phrases)) {
-      intents.push({ kind: "binary_denylist", allowedTechnologies: [], deniedTechnologies: [], binaryKinds: bin.kinds, extensions: [] });
+    if (hasPhraseAsWord(lower, bin.phrases)) {
+      for (const kind of bin.kinds) binaryKinds.add(kind);
     }
+  }
+  if (binaryKinds.size > 0) {
+    intents.push({
+      kind: "binary_denylist",
+      allowedTechnologies: [],
+      deniedTechnologies: [],
+      binaryKinds: [...binaryKinds],
+      extensions: [],
+    });
   }
 
   // Secret / credential denial: "never commit api keys", "no hardcoded secrets".
@@ -718,6 +872,13 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
       evidence: {
         evaluator: "none",
         summary: "The rule text does not map to any deterministic evaluator vocabulary.",
+        // No evaluator ran, so nothing introduced anything.
+        firstBreachCommitSha: null,
+        // The whole window is passed on purpose, and only here: with no
+        // deterministic intent nothing can narrow the sample, so the model is
+        // the only decider and needs the full metadata context. This is not the
+        // removed satisfied-path fallback, which attached the entire window to
+        // a verdict that nothing in the window had motivated.
         commits: commits.map(toEvidenceCommit),
         matchedFiles: [],
         commitSha: "",
@@ -793,9 +954,23 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
       // `.slice(0, 3)` silently dropped the commits that came after the third,
       // so the stored evidence contradicted the stored verdict.
       summary: partSummaries.filter(Boolean).join(" "),
-      commits: relevantCommits.length > 0 ? relevantCommits : commits.map(toEvidenceCommit),
+      // No fallback to the whole window. `commits` lists the commits whose
+      // signals *motivated* the verdict, so a satisfied verdict carries none:
+      // nothing in the window argued for the rule being kept. The previous
+      // fallback wrote all 25 sampled commits into every satisfied result,
+      // which is both misleading and the reason a satisfied scan looked like
+      // a detected one to anything reading `evidence.commits` (docs/20
+      // Group A.1). What the window actually lacked is already recorded
+      // honestly by `unexaminedCommits`, and the per-commit sentences stay
+      // in `summary`.
+      commits: relevantCommits,
       matchedFiles: [...matchedFiles],
       commitSha: commits.find((c) => flagged.has(c.sha))?.sha ?? "",
+      // Only a real violation has an anchor. A satisfied or undecided result has
+      // no breach to point at, and writing the newest examined commit would put
+      // a plausible sha in a proof column that is supposed to hold proof.
+      firstBreachCommitSha:
+        verdict === "violated" ? findIntroducingCommit(commits, matchedFiles) : null,
       ...(unexaminedShas.length > 0 ? { unexaminedCommits: unexaminedShas } : {}),
     },
   };
@@ -803,4 +978,37 @@ export function evaluateRuleDeterministic(rule: string, commits: ScannableCommit
 
 function toEvidenceCommit(c: ScannableCommit): RuleEvidenceCommit {
   return { sha: c.sha, message: c.message, changedFiles: (c.changedFiles ?? []).filter(Boolean) };
+}
+
+/**
+ * The oldest examined commit that added one of the offending paths.
+ *
+ * `commits` arrives newest-first (GitHub's commits endpoint; `capture.ts` relies
+ * on the same order when it reads `commitRows[0]` as the tip), so "oldest" is
+ * the last match in array order. The order is a property of the caller rather
+ * than of this type, so the direction is pinned by a test rather than assumed
+ * here.
+ *
+ * Only `status: "added"` counts. A commit that *modified* the file did not
+ * introduce it, and a rename did not create it - the file already existed under
+ * its previous name. Anchoring on those would put the anchor after the breach in
+ * exactly the way this function exists to prevent.
+ */
+function findIntroducingCommit(
+  commits: ScannableCommit[],
+  matchedFiles: ReadonlySet<string>,
+): string | null {
+  if (matchedFiles.size === 0) return null;
+  for (let i = commits.length - 1; i >= 0; i -= 1) {
+    const commit = commits[i];
+    // No per-file status means every entry is only a path, and a path cannot
+    // distinguish "added" from "modified". Guessing here is what produced the
+    // anchor on a branch the project does not ship.
+    if (!commit.changedFileInfo) continue;
+    const added = commit.changedFileInfo.some(
+      (f) => f?.filename && f.status === "added" && matchedFiles.has(f.filename),
+    );
+    if (added) return commit.sha;
+  }
+  return null;
 }

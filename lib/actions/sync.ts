@@ -56,6 +56,15 @@ export interface FoundationViolationView {
   matchedFiles: string[];
   commitSha: string | null;
   commitMessage: string | null;
+  /**
+   * The commit that first breached the rule, when the scan could establish it.
+   *
+   * Present so the compact card can label the commit it shows instead of
+   * implying the latest observed commit is the breaching one: `commitSha` is
+   * the newest commit that still breaches, which after a fix-in-progress is a
+   * different commit from the one that introduced the breach.
+   */
+  firstCommitSha: string | null;
   createdAt: string;
 }
 
@@ -175,7 +184,14 @@ export async function syncProjectAction(
     method,
   });
 
-  const foundation = await scanFoundationSafely(projectId, evidence.scannableCommits, snapshot.id);
+  // The resolution pass is handed the credentials this capture already
+  // decrypted rather than looking them up again. Whether it runs at all is the
+  // pass's own mode gate, so passing these is not a decision to resolve - it
+  // only means the scan can offer the pass what it needs (docs/20 step 12).
+  const foundation = await scanFoundationSafely(projectId, evidence.scannableCommits, snapshot.id, {
+    repo: repo.data,
+    accessToken: token,
+  });
 
   await trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
   revalidatePath("/drift");
@@ -300,6 +316,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
       summary: foundationViolations.summary,
       matchedFiles: foundationViolations.matchedFiles,
       commitSha: foundationViolations.commitSha,
+      firstCommitSha: foundationViolations.firstCommitSha,
       commitMessage: commitsTable.message,
       createdAt: foundationViolations.createdAt,
     })
@@ -336,7 +353,8 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     summary: r.summary ?? "",
     matchedFiles: Array.isArray(r.matchedFiles) ? (r.matchedFiles as string[]) : [],
     commitSha: r.commitSha || null,
-    commitMessage: r.commitMessage ?? null,
+    commitMessage: r.commitMessage || null,
+    firstCommitSha: r.firstCommitSha || null,
     createdAt: r.createdAt.toISOString(),
   }));
 

@@ -236,10 +236,18 @@ export async function captureProjectSnapshot(projectId: string): Promise<Capture
     }
   }
 
+  // Foundation reads the whole repository here, so the resolved repo and the
+  // already-decrypted token are handed over. Without them detection would fall
+  // back to the default branch's commit window and could not see a breach that
+  // lives only on another branch - which is the entire reason detection became
+  // repository-wide. `sync.ts` already passed both.
   const foundation = await scanFoundationSafely(
     projectId,
     foundationEvidence?.scannableCommits ?? [],
     snapshot.id,
+    tokens.github.token && repoParsed
+      ? { accessToken: tokens.github.token, repo: { owner: repoParsed.owner, repo: repoParsed.repo } }
+      : undefined,
   );
 
   return {

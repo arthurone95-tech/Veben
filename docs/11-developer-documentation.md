@@ -21,13 +21,21 @@ cp .env.example .env.local
 # (NVIDIA, PostHog, Sentry, Stripe, Resend) and shows clean "unavailable" states.
 
 # Create the database schema (dev)
-pnpm db:migrate    # apply committed migrations 0000-0006
+pnpm db:migrate    # apply committed migrations 0000-0010
 # or, for a throwaway DB:  pnpm db:push
 
 # Run the development server
 pnpm dev
 ```
 Visit `http://localhost:3000`.
+
+> **Note on `pnpm db:migrate` and `pnpm db:push`:** `drizzle.config.ts` reads `process.env.DATABASE_URL` and loads no env file, and neither does Vitest — only Next and Playwright load one. Copying `.env.example` to `.env.local` is enough for `pnpm dev`, but the drizzle commands will fail with an empty connection string until `DATABASE_URL` is also present in the shell. Load it from the env file first, e.g. in PowerShell:
+> ```powershell
+> Get-Content .env.local | Where-Object { $_ -match '^\s*[A-Z_][A-Z0-9_]*\s*=' } |
+>   ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item -Path "Env:$($k.Trim())" -Value $v.Trim() }
+> pnpm db:migrate
+> ```
+> Do not commit the value or paste it into a ticket, log or chat.
 
 ## 3. Scripts
 | Script | Purpose |

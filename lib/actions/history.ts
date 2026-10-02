@@ -1,6 +1,6 @@
 "use server";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   commits as commitsTable,
@@ -56,6 +56,59 @@ export interface HistoryEvent {
     branch: string;
     committedAt: string;
   };
+}
+
+/**
+ * How a Foundation row is titled in the unified feed.
+ *
+ * The word matches what happened rather than always saying "violation": a
+ * superseded row is no longer a live violation, and a superseded *rule* is not
+ * even the rule any more, so calling it a violation misreads its own status.
+ */
+function foundationEventTitle(row: {
+  rule: string;
+  status: string;
+}): string {
+  if (row.status === "superseded") return `Foundation rule removed: ${row.rule}`;
+  if (row.status === "satisfied") return `Foundation rule no longer breached: ${row.rule}`;
+  if (row.status === "resolved") return `Foundation violation resolved: ${row.rule}`;
+  return `Foundation violation: ${row.rule}`;
+}
+
+/**
+ * How a Foundation row is described in the unified feed.
+ *
+ * The resolution method, not `verdict`, decides the wording. `verdict` reads
+ * `satisfied` both for a verified automatic resolution and for the legacy
+ * proofless close, and stays `violated` for a human resolution, so a description
+ * built from it would call a person's decision a machine verification.
+ */
+function foundationEventDescription(row: {
+  rule: string;
+  status: string;
+  summary: string | null;
+  resolutionMethod: string | null;
+  resolvedBy: string | null;
+}): string {
+  if (row.status === "superseded") {
+    return "The Foundation rule was deleted, so its open breach was superseded.";
+  }
+  if (row.status === "satisfied") {
+    return "Closed by an earlier scan. No verification proof was recorded for this cycle.";
+  }
+  if (row.status === "resolved") {
+    if (row.resolutionMethod === "current_state") {
+      return "Resolved by verifying the repository's current state.";
+    }
+    if (row.resolutionMethod === "human_dismissed") {
+      return "Dismissed as a false positive by an authorized user. The detection was recorded as wrong.";
+    }
+    if (row.resolutionMethod === "human") {
+      return "Resolved by an authorized user. No repository state was machine-verified.";
+    }
+    return "Closed. Veben could not read how this cycle was closed.";
+  }
+  return row.summary || `Rule "${row.rule}" breached.`;
 }
 
 /**
@@ -125,6 +178,15 @@ export async function getProjectHistoryAction(
       .limit(limit),
 
     // Get foundation violations
+    //
+    // Closed cycles are included, and the filter is an allow-list of statuses
+    // this feed can describe rather than a "not open" negation. Two reasons:
+    // the previous `status = 'open'` filter meant a resolved or superseded
+    // cycle disappeared from History instead of appearing as closed, so a user
+    // who resolved a violation had no record that they had; and an allow-list
+    // makes an undescribed status an omission rather than a mislabelled entry.
+    // The lifecycle trail itself is not synthesised here - five event types would
+    // not fit this union, and the dedicated Foundation page owns that surface.
     db
       .select({
         id: foundationViolations.id,
@@ -134,13 +196,15 @@ export async function getProjectHistoryAction(
         method: foundationViolations.method,
         summary: foundationViolations.summary,
         status: foundationViolations.status,
+        resolutionMethod: foundationViolations.resolutionMethod,
+        resolvedBy: foundationViolations.resolvedBy,
         createdAt: foundationViolations.createdAt,
       })
       .from(foundationViolations)
       .where(
         and(
           eq(foundationViolations.projectId, projectId),
-          eq(foundationViolations.status, "open"),
+          inArray(foundationViolations.status, ["open", "resolved", "superseded", "satisfied"]),
         )
       )
       .orderBy(desc(foundationViolations.createdAt))
@@ -225,8 +289,8 @@ export async function getProjectHistoryAction(
     historyEvents.push({
       id: row.id,
       type: "foundation",
-      title: `Foundation violation: ${row.rule}`,
-      description: row.summary || `Rule "${row.rule}" ${row.status === "satisfied" ? "satisfied" : "breached"}.`,
+      title: foundationEventTitle(row),
+      description: foundationEventDescription(row),
       timestamp: row.createdAt.toISOString(),
       projectId,
       foundationData: {

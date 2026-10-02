@@ -112,6 +112,14 @@ export function FoundationAlertsCard({
                     </TooltipContent>
                   </Tooltip>
                 ) : null}
+                {/* The commit above is the newest one still breaching, not the
+                    one that introduced the breach, so it is labelled rather
+                    than left to read as the breach commit. */}
+                {v.firstCommitSha && v.firstCommitSha !== v.commitSha ? (
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    First breached at {v.firstCommitSha.slice(0, 7)}
+                  </p>
+                ) : null}
               </div>
               <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(v.createdAt)}</span>
               {v.commitSha ? (

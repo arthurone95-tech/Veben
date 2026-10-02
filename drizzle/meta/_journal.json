@@ -64,6 +64,20 @@
       "when": 1789911505315,
       "tag": "0008_foundation_keyword_retire",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790629829115,
+      "tag": "0009_foundation_resolution_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1790629884250,
+      "tag": "0010_foundation_violation_events",
+      "breakpoints": true
     }
   ]
 }

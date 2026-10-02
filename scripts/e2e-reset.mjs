@@ -22,6 +22,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(readFileSync(join(__dirname, "..", "tests", "e2e", "support", "seed-data.json"), "utf8"));
@@ -100,6 +102,39 @@ function nominalCommit(c) {
   };
 }
 
+/**
+ * Applies every migration in `drizzle/meta/_journal.json` that the target
+ * database has not recorded yet, using drizzle's own migrator so the journal
+ * stays the single source of truth. Uses the migrator directly rather than
+ * spawning `drizzle-kit` so it stays a library call (no shell, no PATH games)
+ * and fails loudly on a bad migration.
+ */
+async function applyMigrations(client) {
+  const journalPath = join(__dirname, "..", "drizzle", "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+  const applied = new Set();
+
+  let recorded;
+  try {
+    recorded = await client`select created_at from drizzle.__drizzle_migrations`;
+    for (const row of recorded) applied.add(Number(row.created_at));
+  } catch {
+    // No bookkeeping table yet: this is a brand-new database, so every
+    // migration is pending.
+  }
+
+  const pending = journal.entries.filter((e) => !applied.has(Number(e.when)));
+  if (pending.length === 0) {
+    console.log(`[reset] Schema already current (${journal.entries.length} migrations)`);
+    return;
+  }
+
+  const pendingTags = pending.map((e) => e.tag);
+  console.log(`[reset] Applying ${pending.length} migration(s): ${pendingTags.join(", ")}`);
+  await migrate(drizzle(client), { migrationsFolder: join(__dirname, "..", "drizzle") });
+  console.log(`[reset] Migrations applied: ${pendingTags.join(", ")}`);
+}
+
 async function main() {
   const requireYes = process.env.CI !== "1" && !process.argv.includes("--yes");
   if (requireYes) {
@@ -135,6 +170,18 @@ async function main() {
   });
 
   try {
+    // 0) Bring the schema up to the journal before touching any data.
+    //
+    // The reset truncates and reseeds, but it never migrated. A database that
+    // was provisioned before a migration landed therefore kept serving the old
+    // schema indefinitely, and the first symptom was a route 500 rather than a
+    // reset failure: `column foundation_violations.first_commit_sha does not
+    // exist` on the Drift page, because migrations 0009/0010 had never been
+    // applied there (docs/14 entry 87). Migrating first makes "reset" mean
+    // "current schema + fresh data" instead of "fresh data on last month's
+    // schema". Additive and idempotent, so this is safe on every run.
+    await applyMigrations(sql);
+
     // 1) Remove the previous E2E user (cascades to auth.identities via the admin API).
     const { data: existingUsers } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 });
     const stale = (existingUsers?.users ?? []).find((u) => u.email === SEED.userEmail);

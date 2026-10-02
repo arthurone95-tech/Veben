@@ -63,6 +63,10 @@ export class FoundationUnavailableError extends Error {
 export interface AiFoundationVerdict {
   verdict: FoundationVerdict;
   summary: string;
+  /** Commit sha the model attributed the verdict to, when it named one. */
+  commitSha?: string;
+  /** Changed-file paths the model attributed the verdict to, when it named any. */
+  matchedFiles?: string[];
 }
 
 export interface FoundationAiContext {
@@ -87,6 +91,13 @@ const MAX_SUMMARY_CHARS = 500;
 const VERDICT_SCHEMA = z.object({
   verdict: z.enum(["satisfied", "violated", "insufficient"]),
   summary: z.string().trim().min(1),
+  // Optional attribution. A `violated` answer should name the commit that
+  // proves the breach, or at least one file it found in the listed evidence.
+  // These are declarations only: the engine cross-checks them against the
+  // commits that were actually sent and discards an unverifiable violation, so
+  // the model cannot assert an anchor that was never offered to it.
+  commitSha: z.string().trim().optional(),
+  matchedFiles: z.array(z.string().trim().min(1)).optional(),
 });
 
 /** Builds the system + user messages sent to the model. */
@@ -113,7 +124,8 @@ export function buildFoundationVerdictMessages(
     "Decide whether these commits SATISFY or VIOLATE the rule. Never invent facts that are not in the evidence.",
     "If the evidence genuinely cannot decide, return insufficient — do not guess.",
     "Respond with valid JSON ONLY, in exactly this shape and nothing else:",
-    '{"verdict": "satisfied" | "violated" | "insufficient", "summary": "<one short sentence>"}',
+    '{"verdict": "satisfied" | "violated" | "insufficient", "summary": "<one short sentence>", "commitSha": "<sha from the evidence, or omit>", "matchedFiles": ["<path from the evidence, or omit>"]}',
+    "When the verdict is violated you MUST copy the commit sha (or a changed-file path) from the evidence above into commitSha or matchedFiles. Do not invent a sha. A violation without a named commit or file is rejected.",
   ].join("\n");
 
   const user = [
@@ -157,6 +169,10 @@ export function extractFoundationVerdict(raw: string): AiFoundationVerdict {
   return {
     verdict: result.data.verdict,
     summary: result.data.summary.slice(0, MAX_SUMMARY_CHARS),
+    ...(result.data.commitSha ? { commitSha: result.data.commitSha.slice(0, MAX_FILE_CHARS) } : {}),
+    ...(result.data.matchedFiles && result.data.matchedFiles.length > 0
+      ? { matchedFiles: result.data.matchedFiles.slice(0, MAX_FILES_PER_COMMIT).map((f) => f.slice(0, MAX_FILE_CHARS)) }
+      : {}),
   };
 }
 

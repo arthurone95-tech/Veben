@@ -1,13 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureProjectSnapshot } from "@/lib/engine/capture";
 import { ApiError } from "@/lib/connectors/errors";
+import { detectFoundationViolationsOnBranches as realDetectOnBranches } from "@/lib/engine/foundation-detect-branches";
+import { openSharedRepositoryPass as realOpenSharedPass } from "@/lib/engine/foundation-shared-pass";
+
+/** The mocked detection pass, so a test can script one scan's repository read. */
+const detectFoundationViolationsOnBranches = vi.mocked(realDetectOnBranches);
+/** The mocked pass opener, which is what now receives the credentials. */
+const openSharedRepositoryPass = vi.mocked(realOpenSharedPass);
 
 const { dbMock, selectQueue } = vi.hoisted(() => {
   const selectQueue: unknown[][] = [];
-  const thenable = () => ({
-    limit: () => selectQueue.shift() ?? [],
-    then: (resolve: (v: unknown) => void) => resolve(selectQueue.shift() ?? []),
-  });
+  // Foundation reads its active rules through a `where(...).orderBy(...)` chain,
+  // so the mock supports `orderBy` as well as the capture queries' own methods.
+  const thenable = () => {
+    const t = {
+      limit: () => selectQueue.shift() ?? [],
+      orderBy: () => t,
+      leftJoin: () => t,
+      then: (resolve: (v: unknown) => void) => resolve(selectQueue.shift() ?? []),
+    };
+    return t;
+  };
   const dbMock = {
     select: vi.fn(() => ({ from: vi.fn(() => ({ where: vi.fn(() => thenable()) })) })),
     insert: vi.fn(() => ({ values: vi.fn(() => ({ returning: () => selectQueue.shift() ?? [] })) })),
@@ -43,6 +57,12 @@ const {
   upsertErrorGroups: vi.fn(),
   getLatestBlueprint: vi.fn(),
   computeDeviation: vi.fn(),
+  detectFoundationViolationsOnBranches: vi.fn(async () => ({
+    results: [],
+    established: true,
+    causes: [],
+    branchesRead: 0,
+  })),
 }));
 
 vi.mock("@/lib/db", () => ({ db: dbMock }));
@@ -72,6 +92,44 @@ vi.mock("@/lib/connectors/credentials", () => ({ decryptSecret }));
 vi.mock("@/lib/db/upserts", () => ({ upsertCommits, upsertDeployments, upsertErrorGroups }));
 vi.mock("@/lib/db/blueprint-utils", () => ({ getLatestBlueprint }));
 vi.mock("@/lib/engine/deviation-v2", () => ({ computeDeviation }));
+// The scanner's two repository-reading stages are kept off the network here.
+// Its orchestration stays real, so what capture passes to it is observable.
+vi.mock("@/lib/engine/foundation-detect-branches", () => ({
+  detectFoundationViolationsOnBranches: vi.fn(async () => ({
+    results: [],
+    established: true,
+    causes: [],
+    branchesRead: 0,
+  })),
+}));
+// The capture opens one repository pass for both halves, so this is where the
+// credentials have to arrive. Stubbed to a stand-in reader; the pass itself is
+// covered in tests/unit/foundation-shared-pass.test.ts.
+vi.mock("@/lib/engine/foundation-shared-pass", () => ({
+  openSharedRepositoryPass: vi.fn(async () => ({
+    reader: { branches: [], defaultBranch: "main" },
+    defaultBranch: "main",
+  })),
+}));
+vi.mock("@/lib/engine/foundation-resolution", () => ({
+  runFoundationResolutionPass: vi.fn(async () => ({
+    mode: "shadow",
+    ran: true,
+    records: [],
+    counts: {
+      would_resolve: 0,
+      would_stay_open: 0,
+      cannot_decide: 0,
+      requires_human: 0,
+      parked: 0,
+    },
+    writesApplied: 0,
+    applyRefusals: [],
+    passCauses: [],
+  })),
+}));
+// The real scanner is exercised in foundation-engine.test.ts,
+// foundation-detect-branches.test.ts, and foundation-resolution.test.ts.
 
 const PROJECT = { id: "p1", workspaceId: "ws1", repoUrl: "https://github.com/octocat/Hello-World" };
 const FULL_COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -335,6 +393,60 @@ describe("captureProjectSnapshot Foundation scan reporting (Group A step 6)", ()
   });
 
   it("returns the Foundation scan outcome instead of discarding it", async () => {
+    // A project with an active rule that the repository pass cannot decide, and
+    // a commit window that cannot decide it either. The point of the assertion is
+    // that the scan's own verdict reaches the caller, so "0 violations" is never
+    // published for a scan that did not complete.
+    (detectFoundationViolationsOnBranches).mockResolvedValueOnce({
+      results: [
+        {
+          foundationId: "f1",
+          rule: "No python files.",
+          verdict: "insufficient",
+          method: "deterministic",
+          summary: "The repository could not be fully described.",
+          evidence: {
+            evaluator: "repository_current_state",
+            summary: "undecided",
+            commits: [],
+            matchedFiles: [],
+            commitSha: "",
+            firstBreachCommitSha: null,
+            coverageComplete: false,
+            unknownBecause: "branch_list_unreadable",
+          },
+        },
+      ],
+      established: true,
+      causes: [{ code: "branch_list_unreadable", detail: "listing failed" }],
+      branchesRead: 0,
+    } as unknown as Awaited<ReturnType<typeof detectFoundationViolationsOnBranches>>);
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
+    selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: null, metadata: {}, capturedAt: new Date() }]);
+    selectQueue.push([{ id: "f1", projectId: "p1", rule: "No python files.", isActive: true }]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    // The scan's own verdict is on the result, so a caller can never read
+    // "no violations" as "no breach found" when the scan did not complete.
+    expect(result.foundation).toBeDefined();
+    expect(result.foundation?.ok).toBe(true);
+    expect(result.foundation?.violations).toBe(0);
+  });
+
+  it("reports an incomplete scan when nothing could be evaluated at all", async () => {
+    // No commits and no repository read: there was no signal of any kind, so this
+    // is an incomplete evaluation rather than a clean scan.
+    (githubNormalize).mockReturnValue({ commits: [] });
+    (detectFoundationViolationsOnBranches).mockResolvedValueOnce({
+      results: [],
+      established: false,
+      causes: [],
+      branchesRead: 0,
+    } as unknown as Awaited<ReturnType<typeof detectFoundationViolationsOnBranches>>);
     selectQueue.push([PROJECT]);
     selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
     selectQueue.push([{ id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: null, metadata: {}, capturedAt: new Date() }]);
@@ -344,14 +456,46 @@ describe("captureProjectSnapshot Foundation scan reporting (Group A step 6)", ()
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected success");
-    // The scan's own verdict is on the result, so a caller can never read
-    // "no violations" as "no breach found" when the scan did not complete.
-    expect(result.foundation).toBeDefined();
     expect(result.foundation?.ok).toBe(false);
     expect(result.foundation?.error?.phase).toBe("evaluate");
   });
 
-  it("reports which commits could not be examined", async () => {
+  it("hands the repository pass the repo and token so it can read every branch", async () => {
+    // The defect this pins down: capture decrypted the token and parsed the repo,
+    // then called the scanner without either. Detection therefore fell back to the
+    // default branch's commit window and could not see a breach that lived only on
+    // another branch, which is the whole reason detection is repository-wide.
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
+    selectQueue.push([
+      {
+        id: "snap1",
+        projectId: "p1",
+        commitSha: FULL_COMMIT,
+        deploymentId: null,
+        metadata: {},
+        capturedAt: new Date(),
+      },
+    ]);
+    selectQueue.push([
+      { id: "f1", projectId: "p1", rule: "No python files.", isActive: true },
+    ]);
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    // The pass is the only thing that can read a non-default branch, so it is where
+    // the decrypted token and the parsed repo have to arrive. `ruleCount` is there
+    // too: it sizes the pass's per-rule budget terms.
+    expect(openSharedRepositoryPass).toHaveBeenCalledWith({
+      accessToken: "token",
+      repo: { owner: "octocat", repo: "Hello-World" },
+      ruleCount: 1,
+    });
+  });
+
+it("reports which commits could not be examined", async () => {
     (fetchCommitDetail).mockRejectedValue(new Error("rate limit exceeded"));
     selectQueue.push([PROJECT]);
     selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);

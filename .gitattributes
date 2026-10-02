@@ -1,0 +1,17 @@
+# Migration files must stay byte-identical to what was applied.
+#
+# When `drizzle-kit migrate` applies a migration it records
+# sha256(<the file's exact text>) in `drizzle.__drizzle_migrations.hash`. That
+# hash is the only record of which bytes a given database actually ran, and it
+# is also how you detect that a migration file was edited after it shipped.
+#
+# With `core.autocrlf=true` and no rule here, a Windows checkout silently
+# rewrites LF to CRLF, so the recorded hash can never be reproduced and that
+# check is lost. This is not hypothetical: it is why the recorded hash for
+# drizzle/0004_acoustic_golden_guardian.sql no longer matches the file in this
+# repository, because that file was edited after it had already been applied.
+#
+# Keeping migrations LF makes the applied bytes and the repository bytes
+# comparable, so "this migration file changed after it was applied" stays a
+# question you can actually answer.
+drizzle/*.sql text eol=lf

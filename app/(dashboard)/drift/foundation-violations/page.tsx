@@ -1,13 +1,17 @@
 import { redirect } from "next/navigation";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { listProjectsAction } from "@/lib/actions/projects";
-import { getFoundationViolationsPageAction } from "@/lib/actions/foundation";
+import {
+  getFoundationClosedCyclesAction,
+  getFoundationViolationsPageAction,
+} from "@/lib/actions/foundation";
 import { FoundationViolationsPage } from "@/components/foundation/foundation-violations-page";
 
 /** Complete, uncapped list of the selected project's open Foundation
- *  violations. `project` is validated against the workspace's own projects, so
- *  pointing this route at another project's id resolves to no project at all
- *  rather than to someone else's data; the action re-checks access as well. */
+ *  violations, plus the closed breach cycles it has already recorded.
+ *  `project` is validated against the workspace's own projects, so pointing
+ *  this route at another project's id resolves to no project at all rather than
+ *  to someone else's data; both actions re-check access as well. */
 export default async function FoundationViolationsRoute({
   searchParams,
 }: {
@@ -22,7 +26,14 @@ export default async function FoundationViolationsRoute({
   const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
   const projectId = project && projects.some((p) => p.id === project) ? project : null;
   const projectName = projects.find((p) => p.id === projectId)?.name ?? null;
-  const result = projectId ? await getFoundationViolationsPageAction(projectId) : null;
+  // Read together: the page shows open and closed cycles side by side, and a
+  // sequential pair of awaits would make one wait on the other.
+  const [result, closed] = projectId
+    ? await Promise.all([
+        getFoundationViolationsPageAction(projectId),
+        getFoundationClosedCyclesAction(projectId),
+      ])
+    : [null, null];
 
   return (
     <FoundationViolationsPage
@@ -32,6 +43,7 @@ export default async function FoundationViolationsRoute({
       workspaceId={workspaceId}
       projectName={projectName}
       result={result}
+      closed={closed}
     />
   );
 }

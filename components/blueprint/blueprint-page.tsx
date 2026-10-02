@@ -551,7 +551,7 @@ export function BlueprintPage({
         </Dialog>
       )}
 
-      <FoundationRulesCard projectId={pid} />
+      <FoundationRulesCard projectId={pid} workspaceId={workspaceId} />
       </div>
     </div>
   );

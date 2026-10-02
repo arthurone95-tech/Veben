@@ -83,7 +83,12 @@ export default defineConfig({
         : "pnpm exec next dev -p 3100",
       url: `${baseUrl}/login`,
       reuseExistingServer: !isCI,
-      timeout: 300_000,
+      // The preview command runs a full production build before it can serve
+      // /login, and that build takes longer than the dev-mode budget on this
+      // machine (~3 min to compile plus a ~55s post-compile hook). A 300s cap
+      // therefore failed the run with "Timed out waiting 300000ms from
+      // config.webServer" before a single test executed.
+      timeout: preview ? 900_000 : 300_000,
       env: appEnv(),
     },
   ],

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { evaluateFoundationRules, scanFoundationSafely } from "@/lib/engine/foundation";
 
-const { dbMock, selectQueue } = vi.hoisted(() => {
+const { dbMock, selectQueue, conflictCalls, eventInserts } = vi.hoisted(() => {
   const selectQueue: unknown[][] = [];
+  const conflictCalls: unknown[] = [];
+  const eventInserts: unknown[] = [];
   const qchain = () => {
     const q: {
       where: () => ReturnType<typeof qchain>;
@@ -20,23 +22,39 @@ const { dbMock, selectQueue } = vi.hoisted(() => {
   const dbMock = {
     select: vi.fn(() => ({ from: vi.fn(() => qchain()) })),
     insert: vi.fn(() => ({
-      values: vi.fn(() => ({
-        onConflictDoNothing: vi.fn(() => ({
-          returning: vi.fn(() => selectQueue.shift() ?? []),
-        })),
+      values: vi.fn((values: unknown) => ({
+        onConflictDoNothing: vi.fn((config: unknown) => {
+          conflictCalls.push(config);
+          return { returning: vi.fn(() => selectQueue.shift() ?? []) };
+        }),
+        // Step 13: the `detected` and `reopened` events are plain inserts with
+        // no conflict clause, recorded so a test can assert what was announced.
+        then: (resolve: (v: unknown) => void) => {
+          eventInserts.push(values);
+          resolve([]);
+        },
       })),
     })),
     update: vi.fn(() => ({
       set: vi.fn(() => ({ where: vi.fn(() => qchain()) })),
     })),
+    // Step 13 wraps the insert and its lifecycle events in one transaction, so
+    // a partial write cannot leave a breach recorded without a detection event.
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(dbMock)),
   };
-  return { dbMock, selectQueue };
+  return { dbMock, selectQueue, conflictCalls, eventInserts };
 });
 
 vi.mock("@/lib/db", () => ({ db: dbMock }));
 vi.mock("@/lib/db/schema", () => ({
   foundations: {},
-  foundationViolations: {},
+  // The engine builds its conflict target from the real column reference, so the
+  // mock has to expose one; otherwise `target` is `undefined` and the assertion
+  // below would pass for the wrong reason.
+  foundationViolations: { id: "id", foundationId: "foundation_id" },
+  // The lifecycle events are announced on the row they belong to, so the engine
+  // needs the real project column to fill them.
+  foundationViolationEvents: {},
   projects: {},
   workspaces: {},
   snapshots: {},
@@ -97,6 +115,11 @@ describe("evaluateFoundationRules", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     selectQueue.length = 0;
+    conflictCalls.length = 0;
+    // Step 13: lifecycle events accumulate in an array, and clearing the mocks
+    // does not clear an array. Without this a test would see the previous
+    // test's `detected` and `reopened` events as its own.
+    eventInserts.length = 0;
   });
 
   it("does nothing without commits", async () => {
@@ -183,12 +206,60 @@ describe("evaluateFoundationRules", () => {
     vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
       verdict: "violated",
       summary: "The shim depends on the network.",
+      commitSha: "abc123",
     });
     const [result] = await evaluateFoundationRules("p1", COMMITS, { ai: true });
     expect(result.verdict).toBe("violated");
     expect(result.method).toBe("ai");
     expect(result.summary).toBe("The shim depends on the network.");
     expect(requestFoundationVerdict).toHaveBeenCalledTimes(1);
+  });
+
+  it("anchors an AI violation to the commit it was shown (Group A.1)", async () => {
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "The shim depends on the network.",
+      commitSha: "abc123",
+    });
+
+    const [result] = await evaluateFoundationRules("p1", COMMITS, { ai: true });
+
+    // Before this fix the row was stored with `commitSha: ""` and
+    // `matchedFiles: null`, so no later pass could ever attribute the breach.
+    expect(result.evidence.commitSha).toBe("abc123");
+    expect(result.evidence.matchedFiles).toEqual(["docs/report.docx"]);
+    expect(result.evidence.commits.map((c) => c.sha)).toEqual(["abc123"]);
+  });
+
+  it("derives the commit anchor from a file the model named", async () => {
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "docs/report.docx was added with a forbidden extension.",
+      matchedFiles: ["docs/report.docx"],
+    });
+
+    const [result] = await evaluateFoundationRules("p1", COMMITS, { ai: true });
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.commitSha).toBe("abc123");
+    expect(result.evidence.matchedFiles).toEqual(["docs/report.docx"]);
+  });
+
+  it("keeps a satisfied AI verdict free of motivating evidence", async () => {
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "satisfied",
+      summary: "Nothing in the window contradicts the rule.",
+    });
+
+    const [result] = await evaluateFoundationRules("p1", COMMITS, { ai: true });
+
+    expect(result.verdict).toBe("satisfied");
+    expect(result.evidence.commits).toEqual([]);
+    expect(result.evidence.matchedFiles).toEqual([]);
+    expect(result.evidence.commitSha).toBe("");
   });
 
   it("keeps insufficient when the model is also unsure or unavailable", async () => {
@@ -204,6 +275,11 @@ describe("scanFoundationSafely", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     selectQueue.length = 0;
+    conflictCalls.length = 0;
+    // Step 13: lifecycle events accumulate in an array, and clearing the mocks
+    // does not clear an array. Without this a test would see the previous
+    // test's `detected` and `reopened` events as its own.
+    eventInserts.length = 0;
   });
 
   it("surfaces an evaluation failure as a distinct non-blocking error", async () => {
@@ -236,8 +312,14 @@ describe("scanFoundationSafely", () => {
     const EXT_RULE = { ...DOCX_RULE, id: "r2", rule: "never allow .docx or .pdf files" };
     selectQueue.push([EXT_RULE, DOCX_RULE]); // foundations (order: EXT first)
     selectQueue.push([]); // open violation check for EXT -> none
+    // The cycle lookup now runs inside the transaction, before the insert, so
+    // it consumes a queue entry even though the insert is about to throw.
+    selectQueue.push([]); // cycle lookup for EXT
     selectQueue.push([]); // open violation check for DOCX -> none
+    selectQueue.push([]); // cycle lookup for DOCX
     selectQueue.push([{ id: "v2" }]); // DOCX insert returning -> new
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]); // project
+    selectQueue.push([{ ownerId: "u1" }]); // workspace
     dbMock.insert.mockImplementationOnce(() => {
       throw new Error("first insert failed");
     });
@@ -252,6 +334,7 @@ describe("scanFoundationSafely", () => {
   it("inserts a new violation and emails the owner exactly once", async () => {
     selectQueue.push([DOCX_RULE]); // foundations
     selectQueue.push([]); // open violation check -> none
+    selectQueue.push([]); // cycle lookup
     selectQueue.push([{ id: "v1" }]); // insert returning -> new
     selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]); // project
     selectQueue.push([{ ownerId: "u1" }]); // workspace
@@ -259,7 +342,10 @@ describe("scanFoundationSafely", () => {
     const result = await scanFoundationSafely("p1", COMMITS);
 
     expect(result).toEqual({ ok: true, violations: 1 });
-    expect(dbMock.insert).toHaveBeenCalledTimes(1);
+    // Two inserts, not one: the violation row and the `detected` event that
+    // announces it, in one transaction (step 13). The email is still sent once,
+    // because the owner is notified about the breach, not about the event.
+    expect(dbMock.insert).toHaveBeenCalledTimes(2);
     expect(getUserEmailById).toHaveBeenCalledWith("u1");
     expect(sendSystemAlertEmail).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -357,12 +443,14 @@ describe("scanFoundationSafely", () => {
   it("lets the AI verdict drive persistence when the model resolves a violation", async () => {
     selectQueue.push([SEMANTIC_RULE]); // foundations
     selectQueue.push([]); // open violation check
+    selectQueue.push([]); // cycle lookup: no earlier cycle -> cycle 1
     selectQueue.push([{ id: "v1" }]); // insert -> new
     selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
     selectQueue.push([{ ownerId: "u1" }]);
     vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
       verdict: "violated",
       summary: "The login flow calls a remote API.",
+      commitSha: "abc123",
     });
 
     const result = await scanFoundationSafely("p1", COMMITS);
@@ -373,12 +461,15 @@ describe("scanFoundationSafely", () => {
       method: "ai",
       summary: "The login flow calls a remote API.",
       verdict: "violated",
+      commitSha: "abc123",
+      matchedFiles: ["docs/report.docx"],
     });
   });
 
   it("stays silent when the owner email is unavailable", async () => {
     selectQueue.push([DOCX_RULE]);
     selectQueue.push([]); // open check
+    selectQueue.push([]); // cycle lookup
     selectQueue.push([{ id: "v1" }]); // insert -> new
     selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
     selectQueue.push([{ ownerId: "u1" }]);
@@ -392,6 +483,7 @@ describe("scanFoundationSafely", () => {
   it("never lets an email failure affect the scan result", async () => {
     selectQueue.push([DOCX_RULE]);
     selectQueue.push([]); // open check
+    selectQueue.push([]); // cycle lookup
     selectQueue.push([{ id: "v1" }]); // insert -> new
     selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
     selectQueue.push([{ ownerId: "u1" }]);
@@ -402,6 +494,16 @@ describe("scanFoundationSafely", () => {
   });
 });
 describe("scanFoundationSafely - evidence is a record, not a cache (Group A step 5)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+    // Step 13: lifecycle events accumulate in an array, and clearing the mocks
+    // does not clear an array. Without this a test would see the previous
+    // test's `detected` and `reopened` events as its own.
+    eventInserts.length = 0;
+  });
+
   it("keeps the original commit when the same rule breaches again", async () => {
     selectQueue.push([DOCX_RULE]); // foundations
     selectQueue.push([
@@ -487,6 +589,53 @@ describe("scanFoundationSafely - evidence is a record, not a cache (Group A step
   });
 });
 
+describe("scanFoundationSafely - the insert names its conflict target (Group A.1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+    // Step 13: lifecycle events accumulate in an array, and clearing the mocks
+    // does not clear an array. Without this a test would see the previous
+    // test's `detected` and `reopened` events as its own.
+    eventInserts.length = 0;
+  });
+
+  it("targets the one-open-per-rule partial index explicitly", async () => {
+    selectQueue.push([DOCX_RULE]);
+    selectQueue.push([]); // open violation check -> none
+    selectQueue.push([]); // cycle lookup
+    selectQueue.push([{ id: "v1" }]); // insert -> new
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+
+    await scanFoundationSafely("p1", COMMITS);
+
+    expect(conflictCalls).toHaveLength(1);
+    const config = conflictCalls[0] as { target?: unknown; where?: unknown };
+    // A target-less `onConflictDoNothing()` swallows every conflict, so a
+    // foreign-key failure returned zero rows and the rule was reported as
+    // cleanly not-violated (docs/14 #67).
+    expect(config.target).toBeDefined();
+    expect(config.where).toBeDefined();
+  });
+
+  it("reports an invariant race as already open instead of a lost write", async () => {
+    selectQueue.push([DOCX_RULE]);
+    selectQueue.push([]); // open violation check -> none
+    selectQueue.push([]); // cycle lookup
+    selectQueue.push([]); // insert returned nothing: the index already had a row
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]); // project
+    selectQueue.push([{ ownerId: "u1" }]); // workspace
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+
+    // No new violation, no crash, and no claim of a clean scan.
+    expect(result).toEqual({ ok: true, violations: 0 });
+    expect(result.error).toBeUndefined();
+    expect(sendSystemAlertEmail).not.toHaveBeenCalled();
+  });
+});
+
 describe("scanFoundationSafely - a scan that could not run says so (Group A step 6)", () => {
   it("reports an incomplete evaluation instead of a clean result for an empty window", async () => {
     const result = await scanFoundationSafely("p1", []);
@@ -499,6 +648,16 @@ describe("scanFoundationSafely - a scan that could not run says so (Group A step
   });
 });
 describe("evidence gaps are not sent to the model (Group A step 4)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+    // Step 13: lifecycle events accumulate in an array, and clearing the mocks
+    // does not clear an array. Without this a test would see the previous
+    // test's `detected` and `reopened` events as its own.
+    eventInserts.length = 0;
+  });
+
   it("leaves a rule insufficient instead of asking NVIDIA to guess about unexamined files", async () => {
     selectQueue.push([DOCX_RULE]); // foundations
 
@@ -522,11 +681,509 @@ describe("evidence gaps are not sent to the model (Group A step 4)", () => {
     vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
       verdict: "violated",
       summary: "The login flow calls a remote API.",
+      commitSha: "abc123",
     });
 
     const [result] = await evaluateFoundationRules("p1", COMMITS);
 
     expect(requestFoundationVerdict).toHaveBeenCalledTimes(1);
     expect(result.verdict).toBe("violated");
+  });
+
+  it("refuses an AI violation that names no commit or file it was shown", async () => {
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "Something is wrong somewhere.",
+    });
+
+    const [result] = await evaluateFoundationRules("p1", COMMITS);
+
+    // An unattributable verdict is a false-clean claim, so it is reported as
+    // an undecided rule rather than stored.
+    expect(result.verdict).toBe("insufficient");
+    expect(result.method).toBe("deterministic");
+    expect(result.evidence.commitSha).toBe("");
+  });
+
+  it("refuses an AI violation that names a commit or file it was never given", async () => {
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "Commit deadbeef breaches the rule.",
+      commitSha: "deadbeef",
+      matchedFiles: ["src/not-in-the-window.ts"],
+    });
+
+    const [result] = await evaluateFoundationRules("p1", COMMITS);
+
+    expect(result.verdict).toBe("insufficient");
+    expect(result.method).toBe("deterministic");
+  });
+
+  it("persists nothing when the model cannot attribute its own violation", async () => {
+    selectQueue.push([SEMANTIC_RULE]); // foundations
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "Something is wrong somewhere.",
+    });
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+
+    expect(result).toEqual({ ok: true, violations: 0 });
+    expect(dbMock.insert).not.toHaveBeenCalled();
+    expect(dbMock.update).not.toHaveBeenCalled();
+    expect(sendSystemAlertEmail).not.toHaveBeenCalled();
+  });
+});
+/**
+ * The detection anchor reaches the database (docs/14 entry 80.3).
+ *
+ * `first_commit_sha` was added by migration 0009 and backfilled for the rows
+ * that already existed, so every row had an anchor and the column read as
+ * healthy. Nothing in the insert path ever set it, so each *new* violation would
+ * have carried a null anchor and the resolution pass's ancestry floor would
+ * refuse it forever. These tests assert the writer, because the backfill is what
+ * hid its absence.
+ */
+describe("scanFoundationSafely persists the detection anchor", () => {
+  const EXE_RULE = {
+    id: "r9",
+    projectId: "p1",
+    rule: "Do not commit any .exe or .bin files.",
+    isActive: true,
+    createdAt: new Date(),
+  };
+
+  const addedCommit = (sha: string, path: string) => ({
+    sha,
+    message: `chore: add ${path}`,
+    changedFiles: [path],
+    changedFileInfo: [
+      { filename: path, status: "added" as const, type: "file" as const, previousFilename: null },
+    ],
+    fileEvidenceFetched: true,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+  });
+
+  it("writes the commit that introduced the offending path", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open violation check -> none
+    selectQueue.push([]); // cycle lookup: no earlier cycle -> cycle 1
+    selectQueue.push([{ id: "v1" }]); // insert -> new
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+
+    await scanFoundationSafely("p1", [
+      addedCommit("newest", "my-test/dist/Atool.exe"),
+      addedCommit("introduced", "my-test/dist/Atool.exe"),
+    ]);
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    const inserted = valuesSpy.mock.calls[0][0];
+    // The introducing commit, not the trigger commit the row also records.
+    expect(inserted.firstCommitSha).toBe("introduced");
+    expect(inserted.commitSha).toBe("newest");
+  });
+
+  it("writes null rather than a guess when the anchor cannot be established", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]);
+    selectQueue.push([]); // cycle lookup
+    selectQueue.push([{ id: "v1" }]);
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+
+    // No per-file status, so nothing distinguishes "added" from "modified".
+    await scanFoundationSafely("p1", [
+      { sha: "no-status", message: "chore: add", changedFiles: ["my-test/dist/Atool.exe"] },
+    ]);
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    // Explicitly null, not absent: the column exists, the proof does not.
+    expect(valuesSpy.mock.calls[0][0]).toHaveProperty("firstCommitSha", null);
+  });
+
+  it("never moves the anchor when the same rule breaches again", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([
+      {
+        id: "v1",
+        evidence: {
+          evaluator: "extension_denylist",
+          summary: "first breach",
+          commits: [{ sha: "introduced", message: "chore: add", changedFiles: ["my-test/dist/Atool.exe"] }],
+          matchedFiles: ["my-test/dist/Atool.exe"],
+          commitSha: "introduced",
+          firstBreachCommitSha: "introduced",
+        },
+        matchedFiles: ["my-test/dist/Atool.exe"],
+        snapshotId: "snap1",
+      },
+    ]);
+
+    await scanFoundationSafely("p1", [addedCommit("later", "my-test/dist/Btool.exe")], "snap2");
+
+    const setValues = dbMock.update.mock.results[0].value.set.mock.calls[0][0];
+    // The detection anchor is written once and never rewritten (docs/20 section 11.2).
+    // A later, better-evidenced scan must not silently re-anchor a cycle: the
+    // recorded proof would stop describing the breach it was recorded for.
+    expect(setValues).not.toHaveProperty("firstCommitSha");
+    // And the stored evidence keeps naming the commit the row was opened with,
+    // so the JSON and the column cannot end up describing two different anchors.
+    expect(setValues.evidence.firstBreachCommitSha).toBe("introduced");
+  });
+});
+
+/**
+ * One row is one breach cycle, counted per rule from 1.
+ *
+ * `cycle` was declared with `default(1)` and read by the resolution pass, which
+ * reports it on every shadow record, but nothing ever wrote it. Every row
+ * therefore claimed to be cycle 1, so a rule that breached, was fixed, and
+ * breached again produced two rows both numbered 1 - and the lifecycle trail
+ * (migration 0010) keys on that number. The previous cycle's row is never
+ * rewritten, which is correct, so the *only* way a reopen can be distinguished
+ * from the first breach is the number this write puts on the new row.
+ */
+describe("scanFoundationSafely numbers breach cycles per rule", () => {
+  const EXE_RULE = {
+    id: "r9",
+    projectId: "p1",
+    rule: "Do not commit any .exe or .bin files.",
+    isActive: true,
+    createdAt: new Date(),
+  };
+
+  const addedCommit = (sha: string, path: string) => ({
+    sha,
+    message: `chore: add ${path}`,
+    changedFiles: [path],
+    changedFileInfo: [
+      { filename: path, status: "added" as const, type: "file" as const, previousFilename: null },
+    ],
+    fileEvidenceFetched: true,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+    // Step 13: lifecycle events accumulate in an array, and clearing the mocks
+    // does not clear an array. Without this a test would see the previous
+    // test's `detected` and `reopened` events as its own.
+    eventInserts.length = 0;
+  });
+
+  it("records cycle 1 for a rule's first breach", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open check -> none
+    selectQueue.push([]); // cycle lookup: no earlier cycle
+    selectQueue.push([{ id: "v1" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c1", "dist/a.exe")]);
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    expect(valuesSpy.mock.calls[0][0].cycle).toBe(1);
+  });
+
+  it("records the next cycle when the rule breaches again after being closed", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open check -> none (the previous cycle is closed)
+    // The highest existing cycle for this rule. Read, not counted, so a row that
+    // predates this write cannot renumber itself.
+    selectQueue.push([{ cycle: 1 }]);
+    selectQueue.push([{ id: "v2" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c2", "dist/b.exe")]);
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    expect(valuesSpy.mock.calls[0][0].cycle).toBe(2);
+  });
+
+  it("gives the new cycle its own anchor and leaves the closed one alone", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open check -> none
+    selectQueue.push([{ cycle: 1 }]);
+    selectQueue.push([{ id: "v2" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("second-breach", "dist/b.exe")], "snap9");
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    const inserted = valuesSpy.mock.calls[0][0];
+    // A new row, so a new anchor: the old cycle keeps describing its own breach
+    // and the new one gets the commit that introduced this file.
+    expect(inserted.cycle).toBe(2);
+    expect(inserted.firstCommitSha).toBe("second-breach");
+    expect(inserted.detectionSnapshotId).toBe("snap9");
+    // Nothing rewrote the previous row: a reopen is a new row by design.
+    expect(dbMock.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps the detection snapshot separate from the drifting latest scan", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]);
+    selectQueue.push([]);
+    selectQueue.push([{ id: "v1" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c1", "dist/a.exe")], "snap-detect");
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    const inserted = valuesSpy.mock.calls[0][0];
+    // Both start out equal, which is the point: `detectionSnapshotId` stays put
+    // for the life of the cycle while `snapshotId` follows later scans.
+    expect(inserted.detectionSnapshotId).toBe("snap-detect");
+    expect(inserted.snapshotId).toBe("snap-detect");
+  });
+
+  it("never rewrites the detection snapshot on a later scan", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([
+      {
+        id: "v1",
+        evidence: {
+          evaluator: "extension_denylist",
+          summary: "first breach",
+          commits: [{ sha: "c1", message: "chore: add", changedFiles: ["dist/a.exe"] }],
+          matchedFiles: ["dist/a.exe"],
+          commitSha: "c1",
+          firstBreachCommitSha: "c1",
+        },
+        matchedFiles: ["dist/a.exe"],
+        snapshotId: "snap-detect",
+      },
+    ]);
+
+    await scanFoundationSafely("p1", [addedCommit("c2", "dist/b.exe")], "snap-later");
+
+    const setValues = dbMock.update.mock.results[0].value.set.mock.calls[0][0];
+    // `snapshotId` follows the latest scan; the detection snapshot does not move.
+    // Leaving `detectionSnapshotId` out of the update is what keeps it stable, and
+    // it is the whole reason the column was split out from `snapshotId`.
+    expect(setValues.snapshotId).toBe("snap-later");
+    expect(setValues).not.toHaveProperty("detectionSnapshotId");
+  });
+
+  it("does not overwrite a stored detection anchor in the merged evidence", async () => {
+    // The evidence JSON also carries a `firstBreachCommitSha`. On a repeat scan
+    // the fresh evidence is merged in, and a fresh anchor from a later window
+    // would contradict the column this row was opened with. `commitSha` is
+    // already protected that way; the anchor needed the same treatment.
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([
+      {
+        id: "v1",
+        evidence: {
+          evaluator: "extension_denylist",
+          summary: "first breach",
+          commits: [{ sha: "c1", message: "chore: add", changedFiles: ["dist/a.exe"] }],
+          matchedFiles: ["dist/a.exe"],
+          commitSha: "c1",
+          firstBreachCommitSha: "c1",
+        },
+        matchedFiles: ["dist/a.exe"],
+        snapshotId: "snap-detect",
+      },
+    ]);
+
+    await scanFoundationSafely("p1", [addedCommit("c2", "dist/b.exe")]);
+
+    const setValues = dbMock.update.mock.results[0].value.set.mock.calls[0][0];
+    expect(setValues.evidence.commitSha).toBe("c1");
+    expect(setValues.evidence.firstBreachCommitSha).toBe("c1");
+  });
+});
+
+/**
+ * Step 13: a new cycle is announced, not just written.
+ *
+ * A violation row appearing is a fact the rest of the system can read, but it
+ * says nothing about *when* the breach started or what came before it. The
+ * lifecycle log is what makes the sequence reconstructible: this rule breached,
+ * it was closed, it breached again. Without a `detected` event per cycle there
+ * is no way to tell a first breach from a recurrence, and a `reopened` breach
+ * is indistinguishable from a new one.
+ *
+ * Both are appended in the same transaction as the row, so a cycle that exists
+ * always has its announcement, and an announcement can never describe a cycle
+ * that was rolled back.
+ */
+describe("scanFoundationSafely announces every new cycle", () => {
+  const EXE_RULE = {
+    id: "r9",
+    projectId: "p1",
+    rule: "Do not commit any .exe or .bin files.",
+    isActive: true,
+    createdAt: new Date(),
+  };
+
+  const addedCommit = (sha: string, path: string) => ({
+    sha,
+    message: `chore: add ${path}`,
+    changedFiles: [path],
+    changedFileInfo: [
+      { filename: path, status: "added" as const, type: "file" as const, previousFilename: null },
+    ],
+    fileEvidenceFetched: true,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+    eventInserts.length = 0;
+  });
+
+  it("records a detected event for a first breach", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open check -> none
+    selectQueue.push([]); // cycle lookup: no earlier cycle
+    selectQueue.push([{ id: "v1" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c1", "dist/a.exe")]);
+
+    expect(eventInserts).toHaveLength(1);
+    expect(eventInserts[0]).toMatchObject({
+      event: "detected",
+      projectId: "p1",
+      cycle: 1,
+      // The commit the scan actually observed, so the event is reproducible.
+      commitSha: "c1",
+    });
+  });
+
+  it("records reopened as well as detected when a rule breaches again", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open check -> none (the last cycle is closed)
+    selectQueue.push([{ cycle: 1 }]); // an earlier cycle exists
+    selectQueue.push([{ id: "v2" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c2", "dist/b.exe")]);
+
+    // Reopened first, then detected: the cycle was declared open before it was
+    // announced as a breach. Reading the log in order tells the whole story.
+    expect(eventInserts.map((e) => (e as { event: string }).event)).toEqual(["reopened", "detected"]);
+    expect(eventInserts[0]).toMatchObject({ event: "reopened", cycle: 2 });
+    expect(eventInserts[1]).toMatchObject({ event: "detected", cycle: 2 });
+  });
+
+  it("does not claim the cycle was reopened when it is the first one", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]); // open check -> none
+    selectQueue.push([]); // cycle lookup: no earlier cycle
+    selectQueue.push([{ id: "v1" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c1", "dist/a.exe")]);
+
+    // A first breach is a detection, never a reopening. Writing `reopened` here
+    // would imply a closure that never happened.
+    expect(eventInserts.map((e) => (e as { event: string }).event)).not.toContain("reopened");
+  });
+
+  it("announces nothing when the breach was already open", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([{ id: "v1", evidence: { commits: [] }, matchedFiles: [] }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c1", "dist/a.exe")]);
+
+    // A continuing breach updates the open row; it is not a new cycle and must
+    // not be announced as one, or the log fills with detections that never
+    // happened.
+    expect(eventInserts).toHaveLength(0);
+  });
+
+  it("announces nothing when the breach is gone", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([{ id: "v1", evidence: { commits: [] }, matchedFiles: [] }]);
+
+    await scanFoundationSafely("p1", []);
+
+    // Closing an open violation to `satisfied` is a detection-path transition,
+    // not one of the five lifecycle events, and it is deliberately not announced
+    // here. Step 13 does not add a `satisfied` event.
+    expect(eventInserts).toHaveLength(0);
+  });
+
+  it("writes the violation and its events inside one transaction", async () => {
+    selectQueue.push([EXE_RULE]);
+    selectQueue.push([]);
+    selectQueue.push([{ cycle: 1 }]);
+    selectQueue.push([{ id: "v2" }]);
+
+    await scanFoundationSafely("p1", [addedCommit("c2", "dist/b.exe")]);
+
+    // One transaction for the row and both events. An event that survived a
+    // rolled-back insert would put a cycle in the log that does not exist.
+    expect(dbMock.transaction).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * An AI verdict cannot invent a detection anchor.
+ *
+ * The anchor is the commit the ancestry floor compares against, so a value
+ * invented by a model would let a violation be resolved on the strength of a
+ * commit nobody verified introduced anything. The model sees commit metadata
+ * only - no per-file status - so on the AI path there is no evidence from which
+ * an introducing commit could be derived, and the only safe answer is none.
+ *
+ * The consequence is deliberate: an AI-detected violation is `cannot_decide`
+ * rather than resolvable. That is conservative in the right direction, and it is
+ * a missing capability rather than a missing write.
+ */
+describe("scanFoundationSafely and the model's verdict", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    conflictCalls.length = 0;
+  });
+
+  it("persists a null anchor for a model-decided violation", async () => {
+    selectQueue.push([SEMANTIC_RULE]); // foundations
+    selectQueue.push([]); // open violation check -> none
+    selectQueue.push([]); // cycle lookup
+    selectQueue.push([{ id: "v1" }]); // insert -> new
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "The login flow calls a remote API.",
+      commitSha: "abc123",
+      matchedFiles: ["src/auth.ts"],
+    });
+
+    await scanFoundationSafely("p1", COMMITS);
+
+    const valuesSpy = dbMock.insert.mock.results[0].value.values;
+    const inserted = valuesSpy.mock.calls[0][0];
+    expect(inserted.method).toBe("ai");
+    // The commit the model named is recorded as the trigger commit...
+    expect(inserted.commitSha).toBe("abc123");
+    // ...and is *not* promoted to the detection anchor. A model naming a commit
+    // is an attribution, not proof that the commit introduced the breach.
+    expect(inserted.firstCommitSha).toBeNull();
+  });
+
+  it("refuses a model verdict that names nothing it was shown", async () => {
+    selectQueue.push([SEMANTIC_RULE]); // foundations
+    selectQueue.push([]); // open violation check
+
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "Something is wrong somewhere.",
+      commitSha: "not-a-real-commit",
+    });
+
+    const result = await scanFoundationSafely("p1", COMMITS);
+
+    // Unattributable, so nothing is stored at all: not a violation, and not a
+    // silent clean either.
+    expect(result).toEqual({ ok: true, violations: 0 });
+    expect(dbMock.insert).not.toHaveBeenCalled();
   });
 });

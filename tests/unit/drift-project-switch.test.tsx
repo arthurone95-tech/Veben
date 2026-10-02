@@ -56,6 +56,7 @@ function viewFor(project: string, rule: string): DriftView {
         matchedFiles: [`${project}.py`],
         commitSha: "abc1234def",
         commitMessage: "add file",
+        firstCommitSha: null,
         createdAt: "2026-09-20T10:00:00.000Z",
       },
     ],

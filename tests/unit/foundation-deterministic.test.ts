@@ -709,3 +709,317 @@ describe("evaluateRuleDeterministic - evidence summary integrity (Group A step 5
     expect(result.evidence.matchedFiles).toHaveLength(6);
   });
 });
+
+describe("evaluateRuleDeterministic - satisfied evidence claims nothing (Group A.1)", () => {
+  it("does not attach the whole commit window to a satisfied verdict", () => {
+    const commitsIn = Array.from({ length: 6 }, (_, i) => ({
+      sha: `clean${i}`,
+      message: `chore: tidy ${i}`,
+      changedFiles: [`src/app${i}.ts`],
+      fileEvidenceFetched: true,
+    }));
+
+    const result = evaluateRuleDeterministic("no .docx files allowed", commitsIn);
+
+    expect(result.verdict).toBe("satisfied");
+    // The removed fallback wrote all six commits here, so a clean scan looked
+    // like a detected one to anything reading `evidence.commits`.
+    expect(result.evidence.commits).toEqual([]);
+    expect(result.evidence.matchedFiles).toEqual([]);
+    expect(result.evidence.commitSha).toBe("");
+  });
+
+  it("still keeps the per-commit sentences and the unexamined-commit list", () => {
+    const result = evaluateRuleDeterministic("no .docx files allowed", [
+      { sha: "clean1", message: "chore: tidy", changedFiles: ["src/app.ts"], fileEvidenceFetched: true },
+      { sha: "blind", message: "chore: mystery", changedFiles: [], fileEvidenceFetched: false },
+    ]);
+
+    expect(result.verdict).toBe("insufficient");
+    // The window's real weakness is reported by the gap list, not by silently
+    // padding the evidence with commits that motivated nothing.
+    expect(result.evidence.commits.map((c) => c.sha)).toEqual(["blind"]);
+    expect(result.evidence.unexaminedCommits).toEqual(["blind"]);
+    expect(result.summary).toMatch(/not examined at file level/);
+  });
+
+  it("still hands the whole window to the model for a rule no evaluator covers", () => {
+    // With no deterministic intent nothing can narrow the sample, so the model
+    // needs the full metadata context. This is the one legitimate full-window
+    // evidence and must not be "fixed" alongside the removed fallback.
+    const commitsIn = Array.from({ length: 4 }, (_, i) => ({
+      sha: `c${i}`,
+      message: `feat: ${i}`,
+      changedFiles: [`src/x${i}.ts`],
+    }));
+
+    const result = evaluateRuleDeterministic("the app must feel delightful to use", commitsIn);
+
+    expect(result.verdict).toBe("insufficient");
+    expect(result.evidence.evaluator).toBe("none");
+    expect(result.evidence.commits.map((c) => c.sha)).toEqual(["c0", "c1", "c2", "c3"]);
+  });
+});
+/**
+ * The `document` / `documented` substring defect (docs/14 entry 80.5).
+ *
+ * The binary vocabulary was matched with `includes`, so "document" matched
+ * inside "documented" and a rule about documentation *quality* parsed as a
+ * decidable ban on document files. The path predicate then did its job
+ * correctly and reported a real compliance violation for a `.doc` or `.pdf`
+ * file merely existing, which the user never asked about.
+ */
+describe("the binary vocabulary matches whole words, not substrings", () => {
+  it.each([
+    "The project must be well documented.",
+    "All new modules must be documented.",
+    "Documentation must be kept up to date.",
+    "The project must include documentation for every public API.",
+    "Every public function must have documentation comments.",
+    "Documented examples are required for each endpoint.",
+    "The repository must be well documented and commented.",
+  ])("%s is not a binary_denylist", (rule) => {
+    const kinds = parseRuleIntents(rule).map((i) => i.kind);
+    expect(kinds).not.toContain("binary_denylist");
+  });
+
+  it("leaves a genuine binary denial readable", () => {
+    // The control. Without it, a vocabulary that matched nothing at all would
+    // pass every case above.
+    for (const rule of [
+      "No binary files in the repository.",
+      "Do not commit any documents.",
+      "No images may be added.",
+      "No archives allowed.",
+      "The repository must contain no executables.",
+    ]) {
+      expect(parseRuleIntents(rule).map((i) => i.kind)).toContain("binary_denylist");
+    }
+  });
+
+  it("does not report a violation for a documentation rule on a document file", () => {
+    // The confirmed false violation, end to end: a commit adding a Word file
+    // under a rule that says nothing about files.
+    const result = evaluateRuleDeterministic("The project must be well documented.", [
+      {
+        sha: "aaaaaaa",
+        message: "docs: add the spec",
+        changedFiles: ["assets/spec.doc"],
+        changedFileInfo: [
+          { filename: "assets/spec.doc", status: "added", type: "file", previousFilename: null },
+        ],
+        fileEvidenceFetched: true,
+      },
+    ]);
+
+    // The rule reaches no deterministic evaluator, so it is reported as
+    // undecided rather than as a compliance failure.
+    expect(result.verdict).not.toBe("violated");
+    expect(result.evidence.matchedFiles).toEqual([]);
+  });
+
+  it("still flags the same file for a rule that really is about documents", () => {
+    // The same tree, the same file, a rule that really does deny documents.
+    const result = evaluateRuleDeterministic("Do not commit any documents.", [
+      {
+        sha: "bbbbbbb",
+        message: "docs: add the spec",
+        changedFiles: ["assets/spec.doc"],
+        changedFileInfo: [
+          { filename: "assets/spec.doc", status: "added", type: "file", previousFilename: null },
+        ],
+        fileEvidenceFetched: true,
+      },
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.matchedFiles).toEqual(["assets/spec.doc"]);
+  });
+
+  it("keeps substring matching for the credential vocabulary", () => {
+    // The two vocabularies have opposite error directions, so they do not share
+    // a matcher. Missing a credential phrase would stop a secrets rule being
+    // scanned as a secrets rule, which is a safety regression; so a plural keeps
+    // matching the singular, and a longer word containing a credential term is
+    // still read as a credential rule.
+    for (const rule of [
+      "Passwords must never be committed.",
+      "The app must not leak tokens.",
+      "Credentials are managed in the vault.",
+      "No apikeys in source control.",
+    ]) {
+      expect(parseRuleIntents(rule).map((i) => i.kind)).toContain("secret_denylist");
+    }
+  });
+});
+
+/**
+ * One rule, one intent.
+ *
+ * The binary loop pushed one intent per matching vocabulary entry, so a rule
+ * naming two kinds produced two `binary_denylist` intents whose verdicts
+ * disagreed about what the rule forbade. The aggregate was right; the recorded
+ * proof was not.
+ */
+describe("a rule that names two binary kinds yields one intent", () => {
+  it("does not duplicate the intent for 'no binary documents'", () => {
+    const intents = parseRuleIntents("No binary documents may be committed to the repository.");
+    const binary = intents.filter((i) => i.kind === "binary_denylist");
+
+    expect(binary).toHaveLength(1);
+  });
+
+  it("unions the kinds so the intent matches what the rule denies", () => {
+    const binary = parseRuleIntents("No binary documents may be committed to the repository.").find(
+      (i) => i.kind === "binary_denylist",
+    );
+
+    // "binary" already covers every kind, so the union is the whole vocabulary
+    // plus nothing new. Recorded as a set comparison because order is not the
+    // claim being made.
+    expect(new Set(binary?.binaryKinds)).toEqual(
+      new Set(["archive", "document", "image", "media", "executable", "other"]),
+    );
+  });
+
+  it("unions the kinds for a rule naming only two specific kinds", () => {
+    const binary = parseRuleIntents("No images or archives in this repository.").find(
+      (i) => i.kind === "binary_denylist",
+    );
+
+    expect(new Set(binary?.binaryKinds)).toEqual(new Set(["image", "archive"]));
+  });
+
+  it("does not duplicate for 'unarchived binary files' either", () => {
+    const binary = parseRuleIntents("The repository must not contain unarchived binary files.").filter(
+      (i) => i.kind === "binary_denylist",
+    );
+
+    expect(binary).toHaveLength(1);
+  });
+
+  it("keeps a single-kind rule producing a single intent", () => {
+    const binary = parseRuleIntents("No images may be added.").filter((i) => i.kind === "binary_denylist");
+
+    expect(binary).toHaveLength(1);
+    expect(binary[0].binaryKinds).toEqual(["image"]);
+  });
+});
+
+/**
+ * The detection anchor (`first_commit_sha`), which the resolution pass's
+ * ancestry floor compares against (docs/14 entry 80.3).
+ *
+ * Nothing wrote this column. Migration 0009 backfilled it for rows that already
+ * existed, so every row in the database had an anchor and the column looked
+ * permanently healthy, while the code path that creates the *next* row never set
+ * it. A null anchor makes the floor refuse forever, which is safe and
+ * completely invisible.
+ */
+describe("the detection anchor is the commit that added the offending path", () => {
+  const withStatus = (
+    sha: string,
+    files: Array<{ filename: string; status: CommitFileStatus }>,
+  ): ScannableCommit => ({
+    sha,
+    message: `chore: ${sha}`,
+    changedFiles: files.map((f) => f.filename),
+    changedFileInfo: files.map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      type: "file" as const,
+      previousFilename: null,
+    })),
+    fileEvidenceFetched: true,
+  });
+
+  it("anchors on the commit that added the file, not the newest one that touched it", () => {
+    // Newest-first, the order GitHub's commits endpoint returns and `capture.ts`
+    // relies on when it reads `commitRows[0]` as the tip. The introducing commit
+    // is the oldest match, which is the *last* match in array order - so the
+    // direction of this assumption is pinned here rather than assumed.
+    const result = evaluateRuleDeterministic("Do not commit any .exe or .bin files.", [
+      withStatus("newest", [{ filename: "my-test/dist/Atool.exe", status: "modified" }]),
+      withStatus("introduced", [{ filename: "my-test/dist/Atool.exe", status: "added" }]),
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.firstBreachCommitSha).toBe("introduced");
+  });
+
+  it("does not anchor on a commit that only modified the file", () => {
+    const result = evaluateRuleDeterministic("Do not commit any .exe or .bin files.", [
+      withStatus("only-modified", [{ filename: "my-test/dist/Atool.exe", status: "modified" }]),
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    // A modification did not introduce the breach, and anchoring there would
+    // place the anchor after the breach - the exact fragility the anchor exists
+    // to avoid.
+    expect(result.evidence.firstBreachCommitSha).toBeNull();
+  });
+
+  it("does not anchor on a rename, which did not create the file", () => {
+    const renamed: ScannableCommit = {
+      sha: "renamed",
+      message: "chore: move",
+      changedFiles: ["dist/Atool.exe"],
+      changedFileInfo: [
+        {
+          filename: "dist/Atool.exe",
+          status: "renamed",
+          type: "file",
+          previousFilename: "old/Atool.exe",
+        },
+      ],
+      fileEvidenceFetched: true,
+    };
+
+    const result = evaluateRuleDeterministic("Do not commit any .exe or .bin files.", [renamed]);
+
+    expect(result.evidence.firstBreachCommitSha).toBeNull();
+  });
+
+  it("records no anchor when the window carries no per-file status", () => {
+    // Only paths, no statuses: nothing distinguishes "added" from "modified", so
+    // the anchor cannot be established. Absence of proof is recorded as absence
+    // rather than filled with the trigger commit, which is what put a violation
+    // on a branch the project does not ship.
+    const result = evaluateRuleDeterministic("Do not commit any .exe or .bin files.", [
+      commit("unknown-window", "chore: add", ["my-test/dist/Atool.exe"]),
+    ]);
+
+    expect(result.verdict).toBe("violated");
+    expect(result.evidence.firstBreachCommitSha).toBeNull();
+    // The trigger commit is still recorded, and still only for the trigger.
+    expect(result.evidence.commitSha).toBe("unknown-window");
+  });
+
+  it("records no anchor for a satisfied verdict", () => {
+    const result = evaluateRuleDeterministic("Do not commit any .exe or .bin files.", [
+      withStatus("clean", [{ filename: "src/app.ts", status: "modified" }]),
+    ]);
+
+    expect(result.verdict).toBe("satisfied");
+    expect(result.evidence.firstBreachCommitSha).toBeNull();
+  });
+
+  it("records no anchor for a rule no evaluator covers", () => {
+    const result = evaluateRuleDeterministic("the app must feel delightful to use", [
+      withStatus("whatever", [{ filename: "src/app.ts", status: "added" }]),
+    ]);
+
+    expect(result.evidence.firstBreachCommitSha).toBeNull();
+  });
+
+  it("anchors on the oldest adding commit when several added offending files", () => {
+    const result = evaluateRuleDeterministic("Do not commit any .exe or .bin files.", [
+      withStatus("newer-exe", [{ filename: "dist/B.exe", status: "added" }]),
+      withStatus("older-exe", [{ filename: "dist/A.exe", status: "added" }]),
+    ]);
+
+    // Both files were introduced, and the anchor is the first breach - the
+    // earliest commit that started the cycle, not the most recent addition.
+    expect(result.evidence.firstBreachCommitSha).toBe("older-exe");
+  });
+});

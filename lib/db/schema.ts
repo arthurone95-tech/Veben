@@ -71,6 +71,25 @@ export const foundations = pgTable("foundations", {
  * that produced it (deterministic | ai), minimal supportable evidence, and
  * the matched files. "Insufficient Evidence" verdicts are never persisted as
  * violations (they are reported but do not alert).
+ *
+ * One row is one *breach cycle* (Group B, migration 0009). Detection and
+ * resolution are deliberately separated, because the original defect was a
+ * single column meaning both "the commit that broke the rule" and "the commit
+ * that fixed it":
+ *
+ *   detection (immutable)          resolution (proof-bearing)
+ *   -------------------------     ---------------------------------
+ *   detectedAt                    resolvedAt
+ *   firstCommitSha (never moves)  resolvedBy
+ *   detectionSnapshotId           resolutionCommitSha
+ *   verdict/method/summary        resolutionMethod
+ *   evidence/matchedFiles         resolutionEvidence / resolutionNote
+ *
+ * `status` keeps `satisfied` as a *detection* state and adds `resolved` as a
+ * distinct, proof-bearing state. A legacy `satisfied` row is never relabelled
+ * `resolved`: absence of proof is recorded as absence, not invented. So a
+ * violation is resolved only when it is `resolved` **and** carries a
+ * `resolvedAt` with a `resolutionMethod`.
  */
 export const foundationViolations = pgTable(
   "foundation_violations",
@@ -91,10 +110,99 @@ export const foundationViolations = pgTable(
     evidence: jsonb("evidence"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
+
+    // --- detection anchor: written once, never rewritten -------------------
+    /** When this cycle was first detected. Backfilled from `created_at`. */
+    detectedAt: timestamp("detected_at").notNull().defaultNow(),
+    /** The commit that first breached the rule. Never overwritten. */
+    firstCommitSha: text("first_commit_sha"),
+    /** The most recent commit that still breaches the rule. */
+    latestCommitSha: text("latest_commit_sha"),
+    /**
+     * The snapshot that detected this cycle. Split from `snapshotId` because
+     * `snapshotId` tracks the latest scan, so it drifts away from the breach
+     * and cannot serve as the detection anchor (docs/20 D10).
+     */
+    detectionSnapshotId: uuid("detection_snapshot_id").references(() => snapshots.id),
+    /**
+     * Which breach cycle this row belongs to, counted per rule from 1. A reopen
+     * does not rewrite this row: it starts a *new* row with the next number, so
+     * the previous cycle's evidence and resolution proof stay intact (D2).
+     */
+    cycle: integer("cycle").notNull().default(1),
+
+    // --- resolution proof: written only by a resolution pass ----------------
+    /** When this cycle was resolved. Null while the cycle is open. */
+    resolvedAt: timestamp("resolved_at"),
+    /** `current_state` or `user:<id>`. */
+    resolvedBy: text("resolved_by"),
+    /** The commit whose scan triggered the resolution attempt. */
+    resolutionCommitSha: text("resolution_commit_sha"),
+    /** The snapshot whose scan triggered the resolution attempt. */
+    resolutionSnapshotId: uuid("resolution_snapshot_id").references(() => snapshots.id),
+    /** `current_state` or `human`. */
+    resolutionMethod: text("resolution_method"),
+    /** The proof, including the examined path set. Never raw file content. */
+    resolutionEvidence: jsonb("resolution_evidence"),
+    /** Required human reason for a manual resolution. */
+    resolutionNote: text("resolution_note"),
   },
-  (t) => [uniqueIndex("foundation_violations_one_open_idx").on(t.foundationId).where(sql`status = 'open'`)],
+  (t) => [
+    // One open row per rule is the actionability invariant. Never relaxed.
+    uniqueIndex("foundation_violations_one_open_idx").on(t.foundationId).where(sql`status = 'open'`),
+    // Adopted, not created: this index was created by drizzle/0003 but was
+    // never declared here, so no snapshot knew about it and the next
+    // `db:generate` would have tried to create a duplicate (docs/14 #72).
+    // Every project-scoped read filters project_id and orders by created_at
+    // (lib/actions/foundation.ts, history.ts, sync.ts), so the definition is
+    // kept exactly as it is and only the ownership changes.
+    index("foundation_violations_project_created_idx").on(t.projectId, t.createdAt),
+    // Serves the resolved and historical lists, which filter on status.
+    index("foundation_violations_project_status_idx").on(t.projectId, t.status),
+  ],
 );
 
+/**
+ * Append-only breach-cycle log (Group B, migration 0010).
+ *
+ * This is what makes `open -> resolved -> open` non-destructive: the previous
+ * cycle's detection evidence, resolution proof and reopen reason all stay
+ * readable after a rule breaches again. Every lifecycle transition appends one
+ * row in the same transaction as the violation update, so a violation and its
+ * history can never disagree.
+ */
+export const foundationViolationEvents = pgTable(
+  "foundation_violation_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    violationId: uuid("violation_id")
+      .notNull()
+      .references(() => foundationViolations.id),
+    /** Carried so project-scoped reads need no join through violations. */
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    /** Which breach cycle this event belongs to. */
+    cycle: integer("cycle").notNull().default(1),
+    /** detected | resolution_attempted | resolved | reopened | superseded */
+    event: text("event").notNull(),
+    /** The commit involved, when there is one. */
+    commitSha: text("commit_sha"),
+    /** Detection or resolution method. */
+    method: text("method"),
+    /** Event-specific proof. Never raw file content. */
+    evidence: jsonb("evidence"),
+    /** Human note, e.g. the required resolution reason. */
+    note: text("note"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    // The history read path: one cycle's events in order.
+    index("foundation_violation_events_violation_idx").on(t.violationId, t.createdAt),
+    // Project-scoped history read without joining violations.
+    index("foundation_violation_events_project_idx").on(t.projectId, t.createdAt),
+  ],
+);
 export const snapshots = pgTable("snapshots", {
   id: uuid("id").defaultRandom().primaryKey(),
   projectId: uuid("project_id")

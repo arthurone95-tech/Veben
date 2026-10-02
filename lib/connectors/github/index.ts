@@ -9,7 +9,7 @@ import type {
 } from "../types";
 import { z } from "zod";
 import { NormalizedShapeSchema, GitHubRepoUrlSchema } from "../schemas";
-import { ApiError } from "../errors";
+import { githubGet } from "./http";
 
 /**
  * GitHub Connector (docs/02 Module B, docs/07 §1, docs/08 §2).
@@ -19,25 +19,9 @@ import { ApiError } from "../errors";
  * the read-only principle), so we request the minimal scope `read:user`.
  * Private-repo access is intentionally never granted.
  */
-const GITHUB_API = process.env.GITHUB_API_BASE ?? "https://api.github.com";
 const GITHUB_LOGIN = process.env.GITHUB_LOGIN_BASE ?? "https://github.com/login/oauth";
 
 export const GITHUB_SCOPES = ["read:user"] as const;
-
-async function githubGet<T>(path: string, token: string): Promise<T> {
-  const res = await fetch(`${GITHUB_API}${path}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new ApiError(res.status, body);
-  }
-  return (await res.json()) as T;
-}
 
 export const githubConnector: ConnectorInterface = {
   async authenticate(config: AuthConfig): Promise<AuthResult> {
