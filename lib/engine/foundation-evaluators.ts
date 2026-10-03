@@ -384,15 +384,18 @@ export function isTemplateLikeFilePath(path: string): boolean {
 /**
  * The binary-kind phrase vocabulary detection matches against.
  *
- * Exported for the step 10 eligibility guard. Detection matches these phrases
- * as whole words (`hasPhraseAsWord`), so "The project must be well documented"
- * no longer parses as a `binary_denylist` for the `document` kind - it parsed
- * that way until docs/14 entry 80, and every such rule then produced a real
- * compliance violation for a `.doc` or `.pdf` file merely existing.
+ * Exported for the step 10 eligibility guard. Detection matches these phrases as
+ * whole words, through the same tokenizer every other vocabulary uses, so
+ * "The project must be well documented" no longer parses as a `binary_denylist`
+ * for the `document` kind - it parsed that way until docs/14 entry 80, and every
+ * such rule then produced a real compliance violation for a `.doc` or `.pdf` file
+ * merely existing.
  *
  * The guard still needs the vocabulary to re-check its own match, because a
  * guard that shares the parser's matching rule cannot catch the parser being
- * wrong about which family a rule belongs to.
+ * wrong about which family a rule belongs to. Sharing it is now safe in a way it
+ * was not: both sides go through `phraseOccursAsWord`, which is the parser's own
+ * matcher, so "shares the rule" no longer means "reimplements it".
  */
 export const BINARY_PHRASE_VOCABULARY: ReadonlyArray<{ phrases: string[]; kinds: BinaryKind[] }> =
   BINARY_PHRASES;
@@ -401,24 +404,33 @@ export const BINARY_PHRASE_VOCABULARY: ReadonlyArray<{ phrases: string[]; kinds:
  * Whether `phrase` occurs in `text` as a standalone word rather than as a
  * substring of a longer word.
  *
- * The boundary is "not a Unicode letter or digit", and nothing else counts as
- * part of a word. An earlier version also excluded `.`, `+` and `#` from the
- * boundary characters, on the theory that a phrase could abut them - which is
- * true for a technology alias like "c++" and false for ordinary prose, where a
- * rule almost always ends in a full stop: "Do not commit any documents." put
- * "." immediately after the phrase, so the phrase was read as *not* a whole
- * word and a genuine document denial stopped being detected at all. Matching
- * this way is only sound for vocabulary of plain words; a phrase that itself
- * begins or ends with punctuation needs its own matcher.
+ * Whole-word by token, which is the same rule `parseRuleIntents` applies to every
+ * vocabulary. It used to be a separate regex with its own idea of a boundary, and
+ * the guard in `foundation-predicates.ts` called *that* while the parser called
+ * something else - so a guard whose entire job is to re-check the parser's family
+ * decision was checking it against a different definition of "word", and could not
+ * have caught a disagreement if there had been one.
  *
- * Detection and the step 10 eligibility guard both call this, so the two agree
- * by construction. That agreement is the point: the guard's job is to re-check
- * the parser's family decision, and it cannot do that with a different
- * definition of "word" than the parser used.
+ * Two properties the earlier regex had and this keeps:
+ *
+ * - The sentence-final full stop does not hide the phrase. `documents.` tokenizes
+ *   with the dot stripped, so "Do not commit any documents." is still a document
+ *   denial. An earlier version excluded `.` from the boundary characters instead,
+ *   which broke exactly that rule.
+ * - A technology alias that is itself punctuation still matches. `c++`, `c#` and
+ *   `.net` are single tokens because `+`, `#` and `.` are word characters to this
+ *   tokenizer.
+ *
+ * One property it gains: inflection is folded on both sides, so `phraseOccursAsWord`
+ *   answers true for `documents` against `document`. The vocabularies no longer
+ *   need both numbers spelled out, and cannot disagree about them.
+ *
+ * The boundary is `[a-z0-9+#.]` rather than "not a Unicode letter or digit". For
+ * the plain-word vocabularies this is equivalent; it differs only for non-ASCII
+ * letters, which act as separators here.
  */
 export function phraseOccursAsWord(text: string, phrase: string): boolean {
-  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:[^\\p{L}\\p{N}]|$)`, "iu").test(text);
+  return tokensContainPhrase(tokenizeRuleText(text), phrase);
 }
 
 // ---------------------------------------------------------------------------
@@ -523,47 +535,130 @@ export interface EvaluatorIntent {
   extensions: string[];
 }
 
-function ruleTokens(rule: string): string[] {
-  return rule
+/**
+ * One tokenizer for rule text, and therefore one definition of "a word in a rule".
+ *
+ * Every vocabulary check below - technologies, binary artifacts, credentials - goes
+ * through this. That is the whole point: the engine used to have two matchers with
+ * opposite behaviour, `includes` for the credential vocabulary and a word-boundary
+ * regex for the binary one, and a rule could be classified by one and not the other
+ * for no reason a reader could see. Two definitions of a word is how "token" came
+ * to match inside "tokenizer" while "document" was carefully kept out of
+ * "documented".
+ *
+ * ## What counts as part of a word
+ *
+ * `[a-z0-9+#.]`, and nothing else. `.` is kept so `.env` and `.docx` survive as
+ * single tokens, and `+`/`#` so the technology aliases `c++` and `c#` do too.
+ *
+ * Trailing dots are stripped. Without that, the sentence-final full stop became
+ * part of the token: `documents.` is not `documents`, so "Do not commit any
+ * documents." would stop being a document denial - the exact regression the
+ * word-boundary regex had been written to avoid, reintroduced through the
+ * tokenizer. Stripping from the right only, because a *leading* dot is
+ * meaningful: `.env` must not degrade into `env`.
+ */
+function tokenizeRuleText(text: string): string[] {
+  return text
     .toLowerCase()
     .split(/[^a-z0-9+#.]+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((token) => token.replace(/\.+$/, ""));
+}
+
+/**
+ * The singular of a token, so a vocabulary entry matches the word the user wrote.
+ *
+ * The two vocabularies previously disagreed about this too: the credential list
+ * spelled out both `password` and `passwords` because a substring match covered
+ * the plural for free, while the binary list had to list `document` and
+ * `documents` by hand. Folding inflection once means neither list has to, and a
+ * new entry cannot be added in a form that silently fails to match its own
+ * plural.
+ *
+ * ## Why `-es` is only stripped in some cases
+ *
+ * The obvious rule - "strip `es`, else strip `s`" - is wrong for the most common
+ * plural in English. `files` ends in `es`, and stripping two characters turns it
+ * into `fil`, which then fails to match the singular `file` that the *other* side
+ * of the comparison keeps intact. That is not a hypothetical: it is why
+ * "Env files are stored in the vault" stopped being read as a credential rule
+ * while "env file" was in the vocabulary the whole time. The two sides of a
+ * symmetric fold still have to fold to the same thing, and a rule that folds
+ * some plurals by two characters and others by one folds the list and the rule
+ * differently.
+ *
+ * So `-es` is stripped only after `s`, `x`, `z`, `ch` or `sh`, which is where
+ * English actually keeps the extra syllable: `boxes`, `matches`, `classes`,
+ * `dishes`. Everything else takes the plain `-s`.
+ *
+ * Irregular Latinate plurals are not folded: `licenses` becomes `licens`, not
+ * `license`. No vocabulary entry needs it, and guessing at them would mean
+ * carrying a second list of exceptions next to a list that exists to remove
+ * them.
+ *
+ * `-ss` is excluded so `class` is not read as `cla`, and nothing is stripped
+ * from a token too short to carry the ending safely. A word that merely *contains*
+ * a credential term - `tokenizer`, `passwordless`, `secretary` - is left alone,
+ * which is the whole point of moving off `includes`.
+ */
+function singularToken(token: string): string {
+  if (token.length > 4 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
+  if (token.length > 3 && token.endsWith("es")) {
+    const stem = token.slice(0, -2);
+    // The syllable English keeps the `e` for. `files` is not one of them.
+    if (/(?:s|x|z|ch|sh)$/.test(stem)) return stem;
+  }
+  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  return token;
+}
+
+/**
+ * Whether `tokens` contains `phrase` as a run of whole words.
+ *
+ * A run, not a substring: `api key` is two tokens and has to appear as two
+ * adjacent ones, and `document` has to be a token of its own rather than the
+ * opening of `documented`. Both sides are folded through `singularToken`, so
+ * "passwords" answers to `password` in either direction.
+ */
+function tokensContainPhrase(tokens: string[], phrase: string): boolean {
+  const wanted = tokenizeRuleText(phrase).map(singularToken);
+  if (wanted.length === 0 || wanted.length > tokens.length) return false;
+
+  const folded = tokens.map(singularToken);
+  const first = wanted[0];
+  for (let start = 0; start + wanted.length <= folded.length; start += 1) {
+    if (folded[start] !== first) continue;
+    let matched = true;
+    for (let offset = 1; offset < wanted.length; offset += 1) {
+      if (folded[start + offset] !== wanted[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether any phrase of a vocabulary occurs as whole words in `tokens`.
+ *
+ * The single vocabulary matcher. Both the binary and the credential lists call it,
+ * so a rule cannot be classified by one vocabulary on whole-word terms and by the
+ * other on substring terms - which is what let `token` match inside `tokenizer`
+ * and put the engine into `secret_denylist` for a rule about text processing.
+ */
+function hasPhraseTokens(tokens: string[], phrases: readonly string[]): boolean {
+  return phrases.some((phrase) => tokensContainPhrase(tokens, phrase));
+}
+
+function ruleTokens(rule: string): string[] {
+  return tokenizeRuleText(rule);
 }
 
 function textOf(tokens: string[]): string {
   return ` ${tokens.join(" ")} `;
-}
-
-/**
- * Substring match over the credential vocabulary.
- *
- * Deliberately a substring match, and deliberately not the same function as
- * `hasPhraseAsWord`. The two vocabularies have opposite error directions:
- *
- * - Missing a credential phrase means a rule about secrets stops being scanned
- *   as a secret rule, which is a safety regression. Erring toward matching more
- *   rules is the cheap way to err here, so a plural ("passwords") keeps matching
- *   the singular ("password") and a longer word containing a credential term is
- *   still read as a credential rule.
- * - Matching a binary phrase as a substring means a rule is read as a decidable
- *   path family, and a *correct* path predicate then reports compliance
- *   violations that the user never asked about. "documented" contains "document",
- *   so "The project must be well documented" became a ban on `.doc` files.
- *
- * So the credential vocabulary keeps `includes` on purpose. The binary
- * vocabulary uses `hasPhraseAsWord`.
- */
-function hasPhrase(lower: string, phrases: string[]): boolean {
-  return phrases.some((p) => lower.includes(p));
-}
-
-/**
- * Whether any phrase occurs as a standalone word rather than inside a longer
- * word. Used for the binary vocabulary, where a substring match manufactures
- * false violations out of ordinary English.
- */
-function hasPhraseAsWord(lower: string, phrases: string[]): boolean {
-  return phrases.some((p) => phraseOccursAsWord(lower, p));
 }
 
 const ONLY_RESTRICTION = /(?:\s|^)(?:only|exclusively|solely|purely)(?:\s|$)/;
@@ -623,7 +718,7 @@ export function parseRuleIntents(rule: string): EvaluatorIntent[] {
   // the rule denies what each of its own words denies.
   const binaryKinds = new Set<BinaryKind>();
   for (const bin of BINARY_PHRASES) {
-    if (hasPhraseAsWord(lower, bin.phrases)) {
+    if (hasPhraseTokens(tokens, bin.phrases)) {
       for (const kind of bin.kinds) binaryKinds.add(kind);
     }
   }
@@ -638,7 +733,21 @@ export function parseRuleIntents(rule: string): EvaluatorIntent[] {
   }
 
   // Secret / credential denial: "never commit api keys", "no hardcoded secrets".
-  if (hasPhrase(lower, SECRET_PHRASES)) {
+  //
+  // Whole-word matching, the same as every other vocabulary. This was the last
+  // `includes` in the parser, and it put `secret_denylist` on rules that have
+  // nothing to do with credentials: "token" matched inside "tokenizer",
+  // "password" inside "passwordless", "secret" inside "secretary". A decidable
+  // family then ran a credential scan the user never asked for, and the rows it
+  // opened were about files the rule never mentioned.
+  //
+  // The safety argument that kept `includes` - that missing a credential phrase
+  // stops a secrets rule being scanned as a secrets rule - is now held by
+  // `singularToken` instead: a plural or an inflection still matches, so
+  // "passwords", "tokens" and "apikeys" all still resolve to `secret_denylist`.
+  // What is given up is matching a credential term *inside an unrelated longer
+  // word*, which was never a secrets rule to begin with.
+  if (hasPhraseTokens(tokens, SECRET_PHRASES)) {
     intents.push({ kind: "secret_denylist", allowedTechnologies: [], deniedTechnologies: [], binaryKinds: [], extensions: [] });
   }
 

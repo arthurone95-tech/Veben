@@ -40,6 +40,11 @@ vi.mock("@/lib/engine/foundation-budget", () => ({
   // The real formula is asserted in `foundation-budget.test.ts`; this file cares
   // that the pass spends from whatever budget it was handed, not what it contains.
   sharedRepositoryPassBudget: vi.fn(() => ({ exhausted: false })),
+  // Mocked separately from the budget above, and deliberately a *different* number
+  // from anything the budget here returns. The point of the pair is that they are
+  // derived once and travel together; a mock that made them equal would make the
+  // assertion below pass by construction and test nothing.
+  sharedPassContentReadPool: vi.fn(() => 96),
 }));
 
 import { openSharedRepositoryPass } from "@/lib/engine/foundation-shared-pass";
@@ -112,6 +117,21 @@ describe("the shared allowances cover both halves", () => {
     );
   });
 
+  it("hands the pass the same content pool the budget was built from", async () => {
+    await openSharedRepositoryPass({ accessToken: "t", repo: REPO, ruleCount: 1 });
+
+    // The defect this exists for. The budget funds `sharedPassContentReadPool()` and
+    // the readers must divide *that* number by the branch count they found. Before
+    // this, the budget funded 40 and each reader was entitled to 8 across 12
+    // branches - 96 - so branches past the fifth answered `budget_exhausted` and
+    // their rules were recorded as undecided. The pass was never told what it had
+    // been given, so nothing about the arithmetic could be checked from either side.
+    expect(openRepositoryStatePass).toHaveBeenCalledWith(
+      expect.objectContaining({ contentReadPool: 96 }),
+      expect.anything(),
+    );
+  });
+
   it("lets an explicit caller cap win, so tests can force exhaustion", async () => {
     await openSharedRepositoryPass({
       accessToken: "t",
@@ -122,6 +142,25 @@ describe("the shared allowances cover both halves", () => {
 
     expect(openRepositoryStatePass).toHaveBeenCalledWith(
       expect.objectContaining({ maxContentReads: 1, maxBranches: 1 }),
+      expect.anything(),
+    );
+  });
+
+  it("keeps the funded pool when the caller caps its own share", async () => {
+    await openSharedRepositoryPass({
+      accessToken: "t",
+      repo: REPO,
+      ruleCount: 1,
+      pass: { maxContentReads: 1, maxBranches: 1 },
+    });
+
+    // The pool is not shrunk to the caller's cap. It does not need to be: the pass
+    // divides it by the branches it found and clamps each reader to the cap it was
+    // given, so a smaller cap is honoured and a larger one is reduced to what the
+    // pool can carry. Shrinking the pool here would instead make the pool depend on
+    // how the readers behaved, which is the coupling being removed.
+    expect(openRepositoryStatePass).toHaveBeenCalledWith(
+      expect.objectContaining({ maxContentReads: 1, contentReadPool: 96 }),
       expect.anything(),
     );
   });

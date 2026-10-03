@@ -70,6 +70,14 @@ interface RepoSpec {
   treesFailWith?: Record<string, { status: number; body?: unknown; headers?: Record<string, string> }>;
   /** Every request answers this, for rate-limit cases. */
   failWith?: { status: number; headers?: Record<string, string> };
+  /**
+   * Serve real file bodies for `/contents/`.
+   *
+   * Off by default because most cases here decide on file *lists*, and a body that
+   * answers changes which code path a reader takes. A case about content reads has
+   * to turn it on, or the read fails as `not_found` and the budget is never reached.
+   */
+  serveContent?: boolean;
 }
 
 function branchFiles(spec: RepoSpec): Record<string, Record<string, string | null>> {
@@ -133,7 +141,28 @@ function serveRepo(spec: RepoSpec) {
           },
         });
       }
-      if (url.includes("/contents/")) return response({ status: 404, body: {} });
+      if (url.includes("/contents/")) {
+        if (!spec.serveContent) return response({ status: 404, body: {} });
+        const [asked, query = ""] = url.split("/contents/")[1].split("?");
+        const path = decodeURIComponent(asked);
+        const ref = new URLSearchParams(query).get("ref") ?? spec.defaultBranch ?? "main";
+        const branches = branchFiles(spec);
+        // The reader reads at the resolved commit, not at the branch name, so the
+        // ref has to be mapped back to the branch that owns that head.
+        const owner = Object.keys(branches).find((name) => branchSha(name, spec) === ref);
+        const body = (owner ? branches[owner] : branches[ref])?.[path];
+        if (body === undefined || body === null) return response({ status: 404, body: {} });
+        return response({
+          body: {
+            name: path.split("/").pop(),
+            path,
+            // GitHub returns base64 for file contents; the reader decodes it.
+            content: Buffer.from(body, "utf8").toString("base64"),
+            encoding: "base64",
+            size: body.length,
+          },
+        });
+      }
       if (url.includes("/commits/")) return refuse() ?? response({ body: COMMIT });
       if (spec.defaultBranchFailsWith) return response(spec.defaultBranchFailsWith);
       return response({ body: { default_branch: spec.defaultBranch ?? "main" } });
@@ -142,14 +171,18 @@ function serveRepo(spec: RepoSpec) {
   return requests;
 }
 
-async function detect(spec: RepoSpec = {}, rules = RULES) {
+async function detect(
+  spec: RepoSpec = {},
+  rules = RULES,
+  pass: { maxContentReads?: number; maxBranches?: number } = {},
+) {
   serveRepo(spec);
   return detectFoundationViolationsOnBranches({
     accessToken: TOKEN,
     repo: REPO,
     projectId: "p1",
     rules,
-    pass: { sleep: async () => {} },
+    pass: { sleep: async () => {}, ...pass },
   });
 }
 
@@ -294,6 +327,119 @@ describe("a repository that could not be fully read", () => {
     );
 
     expect(outcome.results[0].verdict).not.toBe("satisfied");
+  });
+});
+
+/**
+ * Why an undecided rule was undecided.
+ *
+ * `insufficient` was doing four unrelated jobs - a branch GitHub would not return, a
+ * truncated tree, a rate limit, a ceiling Veben ran into, and a rule no tree can
+ * decide - all producing the same verdict and nothing on the server. An operator
+ * reading the row could not tell a repository problem from a Veben problem, and
+ * those have opposite fixes.
+ *
+ * The budget case hid best of all. The budget funded 40 content reads while its
+ * readers could spend 96, so branches past the fifth returned
+ * `request_budget_exhausted` and their rules were recorded as undecided: a claim
+ * about the repository that was entirely a claim about Veben's own arithmetic, with
+ * no trace of it anywhere.
+ */
+describe("an undecided rule says why on the server", () => {
+  const UNDECIDED = "[foundation:detect:undecided]";
+
+  let warn: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    warn = vi.fn();
+    vi.spyOn(console, "warn").mockImplementation(warn as unknown as typeof console.warn);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function undecidedLines(): Record<string, unknown>[] {
+    return warn.mock.calls
+      .filter((call) => String(call[0]) === UNDECIDED)
+      .map((call) => JSON.parse(String(call[1])) as Record<string, unknown>);
+  }
+
+  it("names the rule and the cause when the repository could not be listed", async () => {
+    await detect({ branchList: { status: 500, body: { message: "boom" } } });
+
+    const lines = undecidedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0].foundationId).toBe("r1");
+    expect(lines[0].reason).toBeTruthy();
+    expect(lines[0].coverageComplete).toBe(false);
+  });
+
+  it("names the branch that could not be read, with its cause code", async () => {
+    // A branch that could not be read is a repository-side problem, fixed on the
+    // GitHub side. The line has to distinguish it from the budget case below, where
+    // nothing is wrong with the repository at all.
+    await detect({
+      branches: { main: CLEAN, b: { "b.py": "1" } },
+      treesFailWith: { "sha-b": { status: 500, body: { message: "boom" } } },
+    });
+
+    const unreadable = undecidedLines()[0].affectedBranches as {
+      branch: string;
+      reasons: string[];
+    }[];
+    expect(unreadable).toHaveLength(1);
+    expect(unreadable[0].branch).toBe("b");
+    expect(unreadable[0].reasons.length).toBeGreaterThan(0);
+  });
+
+  it("reports a spent allowance as Veben's ceiling, not as the repository's silence", async () => {
+    // One read per branch, two candidate files per branch: the second read cannot
+    // happen, so absence cannot be established and the rule is undecided. The cause
+    // has to be named, because this is the case that was previously
+    // indistinguishable from "the repository has nothing to say" - and the previous
+    // cause was Veben's own arithmetic, which funded 40 reads against readers
+    // entitled to 96.
+    const outcome = await detect(
+      {
+        serveContent: true,
+        branches: {
+          main: { ".env.local": "A=1", ".env.production": "B=2" },
+          a: { ".env.local": "A=1", ".env.production": "B=2" },
+        },
+      },
+      [{ id: "r1", rule: "no hardcoded secrets may be committed" }],
+      { maxContentReads: 1 },
+    );
+
+    expect(outcome.results[0].verdict).toBe("insufficient");
+    const line = undecidedLines()[0];
+    expect(line.foundationId).toBe("r1");
+    // The whole point: the reason says a ceiling was reached, not that the
+    // repository had nothing to say.
+    expect(line.reason).toBe("request_budget_exhausted");
+    // The counts are what make the line diagnostic rather than decorative.
+    expect(line.branchesRead).toBe(2);
+    expect(line.contentReadsUsed).toBe(2);
+  });
+
+  it("carries no rule text, no path and no content", async () => {
+    await detect({ files: CLEAN }, [{ id: "r1", rule: RULE_TEXT }]);
+
+    // The privacy contract in lib/analytics/events.ts holds on diagnostic lines too.
+    // The branch name is the one identifier deliberately included, because a
+    // diagnostic that cannot name the branch it is about is not a diagnostic.
+    const raw = warn.mock.calls.map((call) => String(call[1])).join("\n");
+    expect(raw).not.toContain(RULE_TEXT);
+    expect(raw).not.toContain("python");
+  });
+
+  it("says nothing when the rule was decided", async () => {
+    // A clean result is not an event. Logging every decided rule would drown the
+    // line an operator is looking for.
+    await detect({ files: { "a.py": "1" } });
+
+    expect(undecidedLines()).toEqual([]);
   });
 });
 

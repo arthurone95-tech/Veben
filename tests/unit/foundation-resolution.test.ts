@@ -414,6 +414,23 @@ async function pass(files: Record<string, string | null>, options: PassOptions &
  * care about an operator-visible fact read it from here rather than inventing a
  * field on the result. The pass emits exactly one such line, tagged.
  */
+/**
+ * The resolution summary lines, found by tag.
+ *
+ * A pass now also emits a per-pass budget line when it opens the repository, before
+ * it has decided anything. That is a deliberate addition rather than noise - it is
+ * the line that makes "the budget ran out" distinguishable from "the repository
+ * said nothing" - but it means the resolution summary is no longer the first line
+ * a pass writes, and asserting on position would couple these tests to emission
+ * order rather than to content.
+ */
+function resolutionLogLines(): unknown[][] {
+  const info = console.info as unknown as { mock?: { calls: unknown[][] } };
+  return (info.mock?.calls ?? []).filter((call) =>
+    String(call[0]).startsWith("[foundation:resolution:"),
+  );
+}
+
 function loggedPass(): Record<string, unknown> {
   const info = console.info as unknown as { mock?: { calls: unknown[][] } };
   const tagged = (info.mock?.calls ?? []).find((call) => String(call[0]).startsWith("[foundation:resolution:"));
@@ -1297,7 +1314,11 @@ it("cannot decide for a rule it ran out of budget to verify", async () => {
 
       expect(result.writesApplied).toBe(0);
       expect(result.applyRefusals).toEqual([]);
-      const lines = (console.info as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      // The pass's own budget line comes first now: it is emitted when the
+      // repository is opened, which is before anything is decided. The summary is
+      // found by its tag rather than by position, because a pass legitimately says
+      // what it cost before it says what it concluded.
+      const lines = resolutionLogLines();
       expect(lines).toHaveLength(1);
       const [tag, payload] = lines[0];
       expect(tag).toBe("[foundation:resolution:shadow]");
@@ -2020,7 +2041,7 @@ describe("Group B step 12: automatic resolution for path-based families", () => 
     it("reports the mode in the trace so a deployed run is identifiable", async () => {
       await pass({ "src/app.ts": "x" }, { mode: "full" });
 
-      const lines = (console.info as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const lines = resolutionLogLines();
       expect(lines[0][0]).toBe("[foundation:resolution:full]");
       expect(String(lines[0][1])).toContain('"writesApplied":1');
     });
@@ -2180,5 +2201,75 @@ describe("a shared repository pass is read, not re-opened", () => {
     // what keeps it runnable outside a capture.
     expect(result.ran).toBe(true);
     expect(requests.some((url) => url.includes("/branches"))).toBe(true);
+  });
+});
+
+/**
+ * Why a cycle stayed open, on the server.
+ *
+ * `cannot_decide` is the correct decision - the cycle stays open rather than being
+ * closed on an unknown - but nothing about it says *why* anywhere an operator can
+ * read. Two causes produce the identical stored decision and have opposite fixes: a
+ * repository that could not be read needs the GitHub side investigated, and a family
+ * no repository state can decide needs a person, and would otherwise sit there
+ * forever with no signal that it is waiting on one.
+ *
+ * The budget case hid best of all. A `cannot_decide` caused by Veben's own arithmetic
+ * reads on the row exactly like a `cannot_decide` caused by the repository, and the
+ * first one is a defect in Veben.
+ */
+describe("an undecided cycle says why on the server", () => {
+  const UNDECIDED = "[foundation:resolution:undecided]";
+
+  function undecidedLines(): Record<string, unknown>[] {
+    const warn = console.warn as unknown as { mock?: { calls: unknown[][] } };
+    return (warn.mock?.calls ?? [])
+      .filter((call) => String(call[0]) === UNDECIDED)
+      .map((call) => JSON.parse(String(call[1])) as Record<string, unknown>);
+  }
+
+it("names the cycles that stayed open and why", async () => {
+    // A commit-message rule is not a property of any tree, so no repository state
+    // can decide it and the pass declines rather than guessing. The family comes from
+    // the rule text, which is why the rule is what has to change here; it resolves to
+    // `ai_semantic` because that is the catch-all for a rule no deterministic
+    // evaluator covers, and both are undecidable by repository state.
+    const result = await pass(
+      { "src/app.ts": "x" },
+      { violations: [openViolation({ rule: "every commit message must start with feat" })] },
+    );
+
+    expect(result.counts.cannot_decide + result.counts.requires_human).toBe(1);
+    const lines = undecidedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0].projectId).toBe("p1");
+    expect(lines[0].count).toBe(1);
+    const cycles = lines[0].cycles as { violationId: string; family: string; decision: string }[];
+    expect(cycles[0].family).toBe("ai_semantic");
+    // The reason strings are carried so an operator can see what kind of refusal
+    // this is without opening the row.
+    expect((lines[0].reasons as string[]).length).toBeGreaterThan(0);
+  });
+
+  it("carries identifiers and codes, never rule text or file paths", async () => {
+    await pass(
+      { "src/app.ts": "x" },
+      { violations: [openViolation({ rule: "every commit message must start with feat" })] },
+    );
+
+    // The privacy contract in lib/analytics/events.ts holds on this line too. The
+    // cycle and family names are identifiers a reviewer already has from the row;
+    // nothing here would tell them anything they could not read there.
+    const raw = (console.warn as unknown as { mock?: { calls: unknown[][] } })
+      .mock!.calls.map((call) => String(call[1])).join("\n");
+    expect(raw).not.toContain("src/app.ts");
+    expect(raw).not.toContain("every commit message");
+  });
+
+  it("says nothing when every cycle was decided", async () => {
+    const result = await pass({ "src/app.ts": "x" });
+
+    expect(result.counts.would_resolve + result.counts.would_stay_open).toBeGreaterThan(0);
+    expect(undecidedLines()).toEqual([]);
   });
 });

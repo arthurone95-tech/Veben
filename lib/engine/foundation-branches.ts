@@ -66,11 +66,19 @@ import {
 export const MAX_BRANCH_STATES = 12;
 
 /**
+ * The floor for what one branch state may spend on content reads.
+ *
+ * One, because a branch that may read nothing is not a bounded pass but a blind
+ * one: every content-backed family on it would report `cannot_decide` for a
+ * reason that has nothing to do with the repository.
+ */
+export const MIN_PER_BRANCH_CONTENT_READS = 1;
+
+/**
  * Content reads per branch state, after dividing the pass-wide allowance.
  *
- * Exported because a reader shared by both halves of one capture serves two
- * readers' worth of work per branch, and the caller that opens a shared pass has
- * to raise this to match - see `SHARED_PASS_CONTENT_READS_PER_BRANCH`.
+ * The floor is 4 rather than the arithmetic share (`20 / 12` = 1) because the
+ * division was the bug, not the solution. See `branchContentReadPool`.
  */
 export const PER_BRANCH_CONTENT_READS = Math.max(
   4,
@@ -92,6 +100,80 @@ export const PER_BRANCH_CONTENT_READS = Math.max(
  * unbounded work dressed up as a budget.
  */
 export const SHARED_PASS_CONTENT_READS_PER_BRANCH = PER_BRANCH_CONTENT_READS * 2;
+
+/**
+ * The most content reads any one branch state of a pass may spend.
+ *
+ * The shared share, because a branch that serves two halves is the more expensive
+ * one, and a pass that funds less than this is under-funding the branches it is
+ * about to read. This is a ceiling on the *per-branch* allowance, not on the
+ * pass: the pass-wide ceiling is `MAX_PASS_CONTENT_READS` in
+ * `foundation-budget.ts`, and the two are deliberately different numbers.
+ */
+export const MAX_PER_BRANCH_CONTENT_READS = SHARED_PASS_CONTENT_READS_PER_BRANCH;
+
+/**
+ * The content reads a pass may spend in total, for `branchCount` branch states
+ * that each have `perBranch` of their own.
+ *
+ * ## Why the total is derived rather than fixed
+ *
+ * This is the term the budget used to get wrong, and the shape of the mistake is
+ * worth keeping in writing because the arithmetic looks reasonable on its own.
+ *
+ * The pass-wide content allowance was `DEFAULT_MAX_CONTENT_READS` - 20 - doubled
+ * to 40 for a shared pass. The per-branch allowance was derived from a *different*
+ * number, `PER_BRANCH_CONTENT_READS` = 4, and then doubled to 8 for the same
+ * shared pass. Neither figure consulted the other, so the pass could spend up to
+ * `MAX_BRANCH_STATES` × 8 = **96** content reads against a funded 40, and up to
+ * 12 × 4 = **48** against a funded 20.
+ *
+ * A deficit of that size does not degrade gracefully, it starves a *specific set
+ * of branches*: the budget is spent in listing order, so roughly the first five
+ * branches read their candidates and every branch after them returns
+ * `budget_exhausted`. Those branches come back `inconclusive`, detection records
+ * `insufficient`, and the cause is indistinguishable from a repository that is
+ * genuinely too large - so a real `.env` on `feature/security-fix` was reported
+ * as "we could not tell", and the exhaustion was self-inflicted rather than a
+ * property of the repository.
+ *
+ * A per-branch allowance and a pass-wide allowance are two views of one number.
+ * This function is where the pass-wide one is computed from the per-branch one,
+ * so the budget and the readers are derived from the same fact and cannot drift
+ * apart again.
+ */
+export function branchContentReadPool(branchCount: number, perBranch: number): number {
+  return Math.max(0, Math.floor(branchCount)) * Math.max(0, Math.floor(perBranch));
+}
+
+/**
+ * The per-branch content allowance a pass of `branchCount` branches can afford
+ * out of a funded pool of `pool` requests, without exceeding `requested`.
+ *
+ * The pass hands every branch the same allowance, so the sum is
+ * `branchCount * result` and that sum is guaranteed to be at most `pool`. This is
+ * what makes "no branch starves" a property of the arithmetic rather than a hope:
+ * a reader can only report `budget_exhausted` when the *pool* ran out, and the
+ * pool is sized from the branch cap in `foundation-budget.ts`.
+ *
+ * `requested` is the ceiling, not the answer. A caller that knows its own content
+ * budget (tests force exhaustion with it deliberately) must not have it inflated,
+ * and a caller that asks for more than the pool can carry is reduced rather than
+ * allowed to overrun it.
+ *
+ * When `pool` was derived from `branchCount * requested`, the division is exact
+ * and this returns `requested` unchanged. The clamp only bites when a caller
+ * supplies a pool smaller than its own request, which is the case worth logging.
+ */
+export function contentReadsPerBranch(
+  pool: number,
+  branchCount: number,
+  requested: number,
+): number {
+  if (branchCount <= 0) return Math.max(0, Math.floor(requested));
+  const affordable = Math.floor(Math.max(0, pool) / branchCount);
+  return Math.max(0, Math.min(Math.floor(requested), affordable));
+}
 
 export type RepositoryInconclusiveCode =
   | InconclusiveCause["code"]
@@ -443,6 +525,21 @@ export interface RepositoryStatePassOptions
   /** The repository default branch, already resolved by the caller. */
   defaultBranch: string;
   maxBranches?: number;
+  /**
+   * Content reads this pass may spend across all of its branches.
+   *
+   * The budget's content term, handed here so the per-branch share is *derived*
+   * from the money the pass actually has rather than assumed to be there. Omitted
+   * by a caller that opened its own budget without publishing the term; the pass
+   * then funds each branch `MAX_PER_BRANCH_CONTENT_READS` of its own, which is
+   * the safe direction to be wrong in only when the caller sized its budget from
+   * `foundation-budget.ts` - and `branchContentReadPool` is what makes that true.
+   *
+   * Never larger than what the readers will spend in aggregate, because the
+   * per-branch allowance is divided out of it: `contentReadsPerBranch` guarantees
+   * `branches * perBranch <= pool`.
+   */
+  contentReadPool?: number;
 }
 
 /**
@@ -537,6 +634,36 @@ export async function openRepositoryStatePass(
   // content for another; what it removes is the same file being fetched again for
   // the next rule that needs it (docs/14 entry 95).
   const contentEvidence = new Map<string, FileReadResult>();
+
+  // The per-branch share, derived from the pool the budget funded.
+  //
+  // A caller-supplied cap wins as the *ceiling*: tests use it to force exhaustion
+  // deliberately, and a caller that knows its own content-read budget should not
+  // have it silently divided by a branch count it cannot see. What it does not do
+  // is set the answer on its own - dividing the funded pool across the branches
+  // that will actually be read is what keeps `branches * perBranch` inside the
+  // budget, which is the invariant the previous fixed constant broke.
+  const requestedPerBranch = options.maxContentReads ?? PER_BRANCH_CONTENT_READS;
+  const pool = options.contentReadPool ?? branchContentReadPool(selected.length, MAX_PER_BRANCH_CONTENT_READS);
+  const perBranchContentReads = contentReadsPerBranch(pool, selected.length, requestedPerBranch);
+
+  if (selected.length > 0 && perBranchContentReads < requestedPerBranch) {
+    // Reduced rather than refused, so the pass still reads something, but never
+    // silently: a reduction the operator cannot see is indistinguishable from the
+    // starvation it replaced. Counts only - no branch names, no paths.
+    console.warn(
+      "[foundation:pass:budget]",
+      JSON.stringify({
+        event: "content_reads_reduced",
+        branchesRead: selected.length,
+        requestedPerBranch,
+        grantedPerBranch: perBranchContentReads,
+        fundedPool: pool,
+        requestsUsed: budget.requests,
+      }),
+    );
+  }
+
   for (const branch of selected) {
     const reader = await openCurrentStatePassWithBudget(
       {
@@ -544,11 +671,7 @@ export async function openRepositoryStatePass(
         ref: branch.name,
         knownCommitSha: branch.sha,
         contentEvidence,
-        // A caller-supplied cap wins over the derived per-branch share. Tests use
-        // it to force exhaustion deliberately, and a caller that knows its own
-        // content-read budget should not have it silently divided by a branch
-        // count it cannot see.
-        maxContentReads: options.maxContentReads ?? PER_BRANCH_CONTENT_READS,
+        maxContentReads: perBranchContentReads,
       },
       budget,
     );
@@ -561,7 +684,20 @@ export async function openRepositoryStatePass(
     for (const cause of reader.inconclusiveCauses) {
       causes.push({ code: cause.code, detail: `${branch.name}: ${cause.detail}` });
     }
+    logBranchShortfall(branch.name, reader);
   }
+
+  logPassBudget({
+    branchesListed: listing.branches.length,
+    branchesRead: selected.length,
+    perBranchContentReads,
+    pool,
+    contentReadsUsed: branches.reduce((total, b) => total + b.reader.contentReadsUsed, 0),
+    requestsUsed: budget.requests,
+    exhausted: budget.exhausted,
+    branchesSkipped: skipped.length,
+    listingComplete: listing.complete,
+  });
 
   return new RepositoryStateReader({
     branches,
@@ -572,6 +708,87 @@ export async function openRepositoryStatePass(
     branchesSkipped: skipped,
     budget,
   });
+}
+
+/**
+ * Say *which* branch could not be fully read, and why, at the moment it happens.
+ *
+ * The causes were already being recorded on the reader; what was missing was the
+ * operator-facing line. A pass that runs out of budget reports the same
+ * `insufficient` as a repository that is genuinely too large, a truncated tree, or
+ * a rate limit - four very different problems with four different fixes, and
+ * until now nothing on the server said which one had happened.
+ *
+ * `budget_exhausted` and `rate_limited` are the two that were invisible: both are
+ * properties of the *moment* rather than of the branch, so they were never going
+ * to show up as a repository fact, and both are exactly the ones an operator can
+ * act on by raising a ceiling.
+ *
+ * The branch name is here, and only here. The routine per-run summary lines keep
+ * branch names out because they are project structure and the aggregator is
+ * world-readable; a diagnostic that cannot name the branch it is complaining
+ * about is not actionable, so this one line earns it. No rule text, no file
+ * paths, no content, per the privacy contract in lib/analytics/events.ts.
+ */
+function logBranchShortfall(branch: string, reader: CurrentStateReader): void {
+  const causes = reader.inconclusiveCauses;
+  if (causes.length === 0) return;
+  console.warn(
+    "[foundation:pass:branch]",
+    JSON.stringify({
+      event: "branch_inconclusive",
+      branch,
+      reasons: [...new Set(causes.map((cause) => cause.code))],
+      contentReadsUsed: reader.contentReadsUsed,
+      contentReadsRequested: reader.contentEvidenceStats.reads,
+    }),
+  );
+}
+
+/**
+ * One line per repository pass: what it was allowed to spend against what it did.
+ *
+ * This is the line that makes the budget arithmetic checkable after the fact. A
+ * capture that reported `insufficient` used to leave no trace of whether it had
+ * run out of money or simply found nothing to decide, and "we spent exactly what
+ * we budgeted" is the difference between a repository problem and a ceiling
+ * problem. Counts only.
+ */
+function logPassBudget(input: {
+  branchesListed: number;
+  branchesRead: number;
+  perBranchContentReads: number;
+  pool: number;
+  contentReadsUsed: number;
+  requestsUsed: number;
+  exhausted: boolean;
+  branchesSkipped: number;
+  listingComplete: boolean;
+}): void {
+  const line = {
+    event: "pass_budget",
+    ...input,
+    // Unspent capacity, not refusals.
+    //
+    // This was `pool - contentReadsUsed`, which is backwards: it counted allowance
+    // the pass simply did not need as allowance it was denied. Most rules never
+    // spend their whole share, so a healthy pass reported a large positive number
+    // and warned - while `branchesSkipped`, the count of branches that actually got
+    // nothing, sat at zero on the same line. The line contradicted itself on every
+    // normal capture, and the figure that would have identified the RC-2 starvation
+    // was the one field nobody could trust.
+    //
+    // What was denied is reported per branch by `logBranchShortfall`, where a branch
+    // that wanted reads and could not pay for them says so directly. Here the honest
+    // figure is what is left over, and a warning means the pool was actually
+    // exhausted or a branch was skipped.
+    contentBudgetRemaining: Math.max(0, input.pool - input.contentReadsUsed),
+  };
+  if (input.exhausted || input.branchesSkipped > 0) {
+    console.warn("[foundation:pass:budget]", JSON.stringify(line));
+    return;
+  }
+  console.info("[foundation:pass:budget]", JSON.stringify(line));
 }
 
 /**

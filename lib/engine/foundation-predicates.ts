@@ -125,9 +125,9 @@ export function resolveRuleFamily(rule: string): RuleFamily {
  * This was the primary defence against a parser defect: `parseRuleIntents`
  * matched the binary-kind vocabulary with `includes`, so "The project must be
  * well documented" parsed to a `binary_denylist` for the `document` kind -
- * "documented" contains "document". Detection now matches those phrases as
- * whole words (docs/14 entry 81.3), so this function no longer has that defect
- * to catch. It is kept because the reason it existed was never specific to
+ * "documented" contains "document". Detection matches those phrases as whole
+ * words (docs/14 entry 81.3), so this function no longer has that defect to
+ * catch. It is kept because the reason it existed was never specific to
  * `includes`.
  *
  * A mis-parsed intent is a *decidable* family, and a decidable family gets
@@ -135,11 +135,12 @@ export function resolveRuleFamily(rule: string): RuleFamily {
  * then auto-resolved on that basis. Resolution cannot inherit a parser's
  * mistakes, so an intent whose whole support is vocabulary that does not occur
  * in the rule is treated as what it actually is: a semantic rule needing a
- * person. Detection is not consulted here, and cannot be.
+ * person. Detection is not consulted here, and cannot.
  *
- * The check shares `phraseOccursAsWord` with detection on purpose, so the two
- * cannot disagree about what a word is. It re-checks the *family* decision, not
- * the matching rule, which is the only thing a guard can usefully re-check.
+ * The check shares `phraseOccursAsWord` with detection, which *is* detection's
+ * matcher rather than a second implementation of it, so the two cannot disagree
+ * about what a word is. It re-checks the *family* decision, not the matching
+ * rule, which is the only thing a guard can usefully re-check.
  */
 function binaryIntentIsSubstringArtifact(rule: string): boolean {
   const lower = rule.toLowerCase();

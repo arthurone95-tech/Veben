@@ -836,20 +836,74 @@ describe("the binary vocabulary matches whole words, not substrings", () => {
     expect(result.evidence.matchedFiles).toEqual(["assets/spec.doc"]);
   });
 
-  it("keeps substring matching for the credential vocabulary", () => {
-    // The two vocabularies have opposite error directions, so they do not share
-    // a matcher. Missing a credential phrase would stop a secrets rule being
-    // scanned as a secrets rule, which is a safety regression; so a plural keeps
-    // matching the singular, and a longer word containing a credential term is
-    // still read as a credential rule.
+  it("matches the credential vocabulary on whole words, inflections included", () => {
+    // One matcher for every vocabulary, so a rule cannot be classified by one
+    // vocabulary on whole words and by another on substrings.
+    //
+    // The inflections are the part that has to keep working. The old credential
+    // matcher used `includes`, which covered a plural for free - and covered
+    // `tokenizer` for free too. Inflection is now folded explicitly through
+    // `singularToken`, so a plural still resolves to `secret_denylist` without
+    // substring matching coming back to carry it.
     for (const rule of [
       "Passwords must never be committed.",
       "The app must not leak tokens.",
       "Credentials are managed in the vault.",
       "No apikeys in source control.",
+      "Secrets must be kept out of source control.",
+      "No credential material may reach the repository.",
+      "The repository must not contain any API keys.",
+      "Env files are stored in the vault, not in source control.",
+      "The repository must not contain a dotenv file.",
     ]) {
-      expect(parseRuleIntents(rule).map((i) => i.kind)).toContain("secret_denylist");
+      expect(parseRuleIntents(rule).map((i) => i.kind), rule).toContain("secret_denylist");
     }
+  });
+
+  it("does not read a credential rule out of an unrelated longer word", () => {
+    // The counterexample that made `includes` untenable. Each of these is about
+    // something else entirely, and each contains a credential term as a substring.
+    //
+    // `secret_denylist` is a *decidable* family, so a false positive here is not
+    // inert: it opens a credential scan the rule never asked for, and its rows are
+    // about files the rule never mentioned.
+    for (const rule of [
+      // "token" inside "tokenizer".
+      "A tokenizer must be used for text processing.",
+      // "password" inside "passwordless".
+      "Passwordless login is required.",
+      // "secret" inside "secretary".
+      "The secretary owns the meeting notes.",
+      // "credentials" inside "credentialing".
+      "The service handles credentialing requests.",
+      // "key" inside "keyboard".
+      "No keyboard input is accepted in the dialog.",
+      // "auth" inside "author".
+      "Every author must be credited in the changelog.",
+    ]) {
+      expect(parseRuleIntents(rule).map((i) => i.kind), rule).not.toContain("secret_denylist");
+    }
+  });
+
+  it("keeps the credential vocabulary matching a sentence that ends in a full stop", () => {
+    // The tokenizer strips trailing dots. Without it "Passwords." is not the token
+    // "passwords", and a rule written as ordinary prose - which is how rules are
+    // written - stops being a secrets rule.
+    expect(parseRuleIntents("Do not commit secrets.").map((i) => i.kind)).toContain("secret_denylist");
+    expect(parseRuleIntents("No tokens in this repository.").map((i) => i.kind)).toContain("secret_denylist");
+    expect(parseRuleIntents("Passwords must never be committed.").map((i) => i.kind)).toContain("secret_denylist");
+  });
+
+  it("still matches a multi-word credential phrase as adjacent whole words", () => {
+    // "api key" has to appear as two adjacent tokens. A single-token test could
+    // pass with a matcher that never handles multi-word phrases at all.
+    expect(parseRuleIntents("The repository must not contain any api keys.").map((i) => i.kind)).toContain(
+      "secret_denylist",
+    );
+    // ...and "api" followed by something else is not the phrase.
+    expect(parseRuleIntents("The repository must document its api surface.").map((i) => i.kind)).not.toContain(
+      "secret_denylist",
+    );
   });
 });
 

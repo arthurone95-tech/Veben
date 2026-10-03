@@ -5,7 +5,7 @@ import {
   MAX_BRANCH_STATES,
   type RepositoryStateReader,
 } from "./foundation-branches";
-import { openRepositoryBudget } from "./foundation-budget";
+import { openRepositoryBudget, openRepositoryContentReadPool } from "./foundation-budget";
 import {
   type RuleEvidence,
   type RuleEvidenceCommit,
@@ -188,7 +188,7 @@ export async function detectFoundationViolationsOnBranches(
 async function openOwnPass(options: BranchDetectionOptions): Promise<RepositoryStateReader | null> {
   const budget = openRepositoryBudget({
     ...(options.pass?.maxContentReads !== undefined
-      ? { contentReads: options.pass.maxContentReads }
+      ? { perBranchContentReads: options.pass.maxContentReads }
       : {}),
     perRule: options.rules.length,
   });
@@ -212,6 +212,12 @@ async function openOwnPass(options: BranchDetectionOptions): Promise<RepositoryS
       ...(options.pass?.maxContentReads !== undefined
         ? { maxContentReads: options.pass.maxContentReads }
         : {}),
+      // The content term this budget actually funded, handed to the pass so the
+      // per-branch share is divided out of it. Omitting it is what let the pass's
+      // readers spend up to 12x their share against a budget sized for one.
+      ...(options.pass?.maxContentReads !== undefined
+        ? { contentReadPool: openRepositoryContentReadPool({ perBranchContentReads: options.pass.maxContentReads }) }
+        : { contentReadPool: openRepositoryContentReadPool() }),
       ...(options.pass?.maxBranches !== undefined ? { maxBranches: options.pass.maxBranches } : {}),
       ...(options.pass?.sleep ? { sleep: options.pass.sleep } : {}),
       ...(options.pass?.now ? { now: options.pass.now } : {}),
@@ -247,6 +253,7 @@ async function detectOneRule(
   if (perBranch.length === 0) {
     // The listing never produced a branch to read. There is no signal at all,
     // and nothing can be claimed about a repository that was never listed.
+    logUndecidedRule(rule.id, reader, "branch_list_unreadable", null);
     return inconclusiveResult(rule, branches, {
       summary: "The repository's branches could not be listed, so no branch could be evaluated.",
       unknownBecause: "branch_list_unreadable",
@@ -297,11 +304,13 @@ async function detectOneRule(
   // exhausted budget, a missing default branch, or a rule no tree can decide all
   // land here as `insufficient`, which is what leaves an existing row alone.
   if (!reader.coverageComplete || unknown !== undefined) {
+    const reason = unknown?.unknownBecause ?? reader.coverageCauses[0]?.code ?? null;
+    logUndecidedRule(rule.id, reader, reason, unknown?.summary ?? null);
     return inconclusiveResult(rule, branches, {
       summary:
         unknown?.summary ??
         "The repository could not be fully described, so this rule was not decided.",
-      unknownBecause: unknown?.unknownBecause ?? reader.coverageCauses[0]?.code ?? null,
+      unknownBecause: reason,
     });
   }
 
@@ -326,6 +335,89 @@ async function detectOneRule(
       unknownBecause: null,
     },
   };
+}
+
+/**
+ * Say why a rule came back undecided, per branch.
+ *
+ * ## Why this exists
+ *
+ * `insufficient` was doing four different jobs. A branch GitHub would not return,
+ * a truncated tree, a rate limit, a ceiling the pass ran into, and a rule family
+ * no tree can decide all produced the same verdict, the same stored code on a
+ * generic fallback, and nothing on the server. An operator reading the row could
+ * not tell a repository problem from a Veben problem, and the two have completely
+ * different fixes.
+ *
+ * ## Budget exhaustion is the one that hid best
+ *
+ * The budget used to fund 40 content reads while its readers were entitled to 96
+ * across the branch list, so branches past the fifth returned
+ * `request_budget_exhausted` and their rules were recorded as undecided - a claim
+ * about the repository that was entirely a claim about Veben's own arithmetic.
+ * Nothing recorded that. Now every undecided rule names the branches involved and
+ * their cause codes, so "budget exhausted on branches X, Y" is distinguishable
+ * from "X could not be read at all", and the first is visibly not the project's
+ * fault.
+ *
+ * ## What is and is not in this line
+ *
+ * The Foundation row's `id` and the branch names, because both are needed to act.
+ * No rule text, no file paths, no content, and no counts of matched files - the
+ * privacy contract in lib/analytics/events.ts holds. Branch names are kept out of
+ * the routine per-capture summary lines for the same reason; this is the one place
+ * they are earned, because a diagnostic that cannot name the branch it is about is
+ * not a diagnostic.
+ */
+function logUndecidedRule(
+  foundationId: string,
+  reader: RepositoryStateReader,
+  summaryReason: string | null,
+  detail: string | null,
+): void {
+  // A branch that could not be read *and* a branch whose reads ran out are both
+  // relevant, and only including the first is how the budget case stays invisible:
+  // a reader whose tree came back fine is `status: "ready"` even when it could not
+  // read a single candidate file inside its own allowance. So the filter is on
+  // recorded causes, not on readiness.
+  const affectedBranches = reader.branches
+    .filter(
+      (branch) => branch.reader.status !== "ready" || branch.reader.inconclusiveCauses.length > 0,
+    )
+    .map((branch) => ({
+      branch: branch.name,
+      readable: branch.reader.status === "ready",
+      // The distinction the whole line exists for: money ran out, or the branch
+      // could not be read. Both end as `inconclusive`, and they are not the same
+      // event and not the same fix.
+      reasons: [...new Set(branch.reader.inconclusiveCauses.map((cause) => cause.code))],
+      contentReadsUsed: branch.reader.contentReadsUsed,
+    }));
+
+  // A cause code first, prose second. The evaluation's own `unknownBecause` is a
+  // sentence written for a person ("The credential candidate ... could not be read"),
+  // which is right in the row and useless in a log an operator greps. The codes come
+  // from the readers, so they are the same vocabulary the stored causes use.
+  const reason =
+    affectedBranches.flatMap((branch) => branch.reasons)[0] ??
+    dedupe(reader.coverageCauses.map((cause) => cause.code))[0] ??
+    summaryReason;
+
+  console.warn(
+    "[foundation:detect:undecided]",
+    JSON.stringify({
+      foundationId,
+      reason,
+      detail,
+      branchesRead: reader.branches.length,
+      branchesAffected: affectedBranches.length,
+      affectedBranches,
+      coverageComplete: reader.coverageComplete,
+      coverageReasons: reader.coverageCauses.map((cause) => cause.code),
+      requestsUsed: reader.requestsUsed,
+      contentReadsUsed: reader.contentReadsUsed,
+    }),
+  );
 }
 
 /**

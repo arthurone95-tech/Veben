@@ -4,7 +4,7 @@ import {
   SHARED_PASS_CONTENT_READS_PER_BRANCH,
   type RepositoryStateReader,
 } from "./foundation-branches";
-import { sharedRepositoryPassBudget } from "./foundation-budget";
+import { sharedPassContentReadPool, sharedRepositoryPassBudget } from "./foundation-budget";
 import { safeFailureMessage } from "@/lib/utils/safe-failure-message";
 
 /**
@@ -67,6 +67,15 @@ export interface SharedPassInput {
  *
  * Doubled once, because there are two halves. Not per rule: the counter is already
  * shared across rules, so that would be unbounded work wearing a budget's name.
+ *
+ * ## The budget and the readers are told the same number
+ *
+ * `sharedPassContentReadPool` is the content term the budget was built from, and
+ * it is handed to the pass rather than recomputed there. That is the whole fix for
+ * the mismatch this module used to have: the budget funded 40 content reads while
+ * the readers were each allowed 8 across up to 12 branches, so the pass could ask
+ * for 96 and every branch after the fifth answered `budget_exhausted`. A pass that
+ * knows what it was given cannot overspend it.
  */
 export async function openSharedRepositoryPass(
   input: SharedPassInput,
@@ -74,12 +83,20 @@ export async function openSharedRepositoryPass(
   const budget = sharedRepositoryPassBudget(input.ruleCount);
   try {
     const defaultBranch = await resolveDefaultBranch(input.accessToken, input.repo, { budget });
+    const perBranch = input.pass?.maxContentReads ?? SHARED_PASS_CONTENT_READS_PER_BRANCH;
     const reader = await openRepositoryStatePass(
       {
         accessToken: input.accessToken,
         repo: input.repo,
         defaultBranch,
-        maxContentReads: input.pass?.maxContentReads ?? SHARED_PASS_CONTENT_READS_PER_BRANCH,
+        maxContentReads: perBranch,
+        // The exact content term this budget was built from. Passing the caller's
+        // own `maxContentReads` through unchanged is safe in both directions: a
+        // smaller cap is honoured as-is by `contentReadsPerBranch`, and a larger
+        // one is reduced to what the pool can carry rather than allowed to overrun
+        // it. A pool larger than the readers will spend is not a defect - unused
+        // budget costs nothing - so there is no reason to shrink it here.
+        contentReadPool: sharedPassContentReadPool(),
         ...(input.pass?.maxBranches !== undefined ? { maxBranches: input.pass.maxBranches } : {}),
         ...(input.pass?.sleep ? { sleep: input.pass.sleep } : {}),
         ...(input.pass?.now ? { now: input.pass.now } : {}),

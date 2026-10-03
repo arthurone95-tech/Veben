@@ -93,18 +93,19 @@ import {
   resolveDefaultBranch,
   type AncestryRelation,
 } from "@/lib/connectors/github/current-state";
-import { GitHubRequestBudget } from "@/lib/connectors/github/rate-limit";
 import {
-  DEFAULT_MAX_CONTENT_READS,
   type CurrentStatePassOptions,
 } from "./foundation-current-state";
 import {
-  MAX_BRANCH_PAGES,
-  MAX_BRANCH_STATES,
+  MAX_PER_BRANCH_CONTENT_READS,
   openRepositoryStatePass,
   type RepositoryInconclusiveCause,
   type RepositoryStateReader,
 } from "./foundation-branches";
+import {
+  openRepositoryBudget,
+  openRepositoryContentReadPool,
+} from "./foundation-budget";
 import {
   evaluateCurrentState,
   isIneligibleFamily,
@@ -512,17 +513,24 @@ export async function runFoundationResolutionPass(
   // 4. the bounded content reads, plus one ancestry comparison per rule with a
   //    detection anchor.
   //
-  // Sizing this from the open-rule count alone (which is what it used to do) was
+// Sizing this from the open-rule count alone (which is what it used to do) was
   // enough when a pass read exactly one branch: the reader's own allowance was
   // paid out of the headroom the small formula left over. Repository-wide
-  // evaluation reads a listing and a tree per branch, so the same formula ran
-  // the pass out of budget before it had read the first candidate file, and a
-  // secret that was present came back `inconclusive` rather than `violated`.
+  // evaluation reads a listing and a tree per branch, so the same formula ran the
+  // pass out of budget before it had read the first candidate file, and a secret
+  // that was present came back `inconclusive` rather than `violated`.
   // An exhausted budget that reads as "we could not tell" is correct, but here
   // the exhaustion was self-inflicted, so the allowance is now derived from the
   // work the pass actually does.
-  const branchAllowance = MAX_BRANCH_PAGES + MAX_BRANCH_STATES;
-  const contentAllowance = input.pass?.maxContentReads ?? DEFAULT_MAX_CONTENT_READS;
+  //
+  // The branch allowance is the fixed part of the pass - the default-branch
+  // resolve, the listing, and one tree read per branch state. The *content* term is
+  // not repeated here: it is `openRepositoryBudget`'s, which derives it from the
+  // branch cap and the per-branch share. It used to be `DEFAULT_MAX_CONTENT_READS`
+  // (20) against readers allowed 4 each across up to 12 branches, so the pass could
+  // reach 48 and starve from the sixth branch onwards.
+  const perBranchContentReads = input.pass?.maxContentReads ?? MAX_PER_BRANCH_CONTENT_READS;
+  const contentReadPool = openRepositoryContentReadPool({ perBranchContentReads });
 
   // A shared pass arrives with its own budget, already sized for both halves of the
   // capture and already partly spent on the branch reads this pass is about to
@@ -532,10 +540,7 @@ export async function runFoundationResolutionPass(
   const shared = input.reader ?? null;
   const authorityBudget =
     shared?.requestBudget ??
-    new GitHubRequestBudget({
-      maxRequests:
-        1 + branchAllowance + contentAllowance + Math.max(decidable.length, 1) + 2,
-    });
+    openRepositoryBudget({ perBranchContentReads, perRule: Math.max(decidable.length, 1) });
 
   let authoritativeRef: string | null = null;
   let reader: RepositoryStateReader | null = shared;
@@ -575,6 +580,9 @@ export async function runFoundationResolutionPass(
           accessToken: input.accessToken,
           repo: input.repo,
           defaultBranch: authoritativeRef,
+          // The content term `authorityBudget` was built from, so the readers
+          // divide what this pass actually has instead of assuming a share.
+          contentReadPool,
         },
         authorityBudget,
       );
@@ -617,6 +625,62 @@ export async function runFoundationResolutionPass(
 
   const counts = { ...NO_DECISIONS };
   for (const record of records) counts[record.decision] += 1;
+
+  // The same reason every `cannot_decide` is worth a log line here that it is in
+  // detection: the decision is correct - the cycle stays open - and nothing about
+  // it says *why* on the server. Two different causes produce the identical stored
+  // decision and are fixed in opposite ways: an unreadable repository or a
+  // truncated tree needs the GitHub side looked at, while `undecidable_family`
+  // needs a person and would sit there forever. The branch causes are attached so
+  // the first can be told from the second, and so Veben's own exhausted budget is
+  // distinguishable from the repository's silence.
+  //
+  // `requires_human` is included because it is the same refusal with a named
+  // destination. Identifiers and cause codes only: no rule text, no paths, no
+  // content, consistent with lib/analytics/events.ts.
+  const undecided = records.filter(
+    (record) => record.decision === "cannot_decide" || record.decision === "requires_human",
+  );
+  if (undecided.length > 0) {
+    const causes = new Set<string>();
+    for (const record of undecided) causes.add(record.reason);
+    console.warn(
+      "[foundation:resolution:undecided]",
+      JSON.stringify({
+        projectId: input.projectId,
+        mode: setting.mode,
+        count: undecided.length,
+        byDecision: undecided.reduce<Record<string, number>>((tally, record) => {
+          tally[record.decision] = (tally[record.decision] ?? 0) + 1;
+          return tally;
+        }, {}),
+        reasons: [...causes],
+        cycles: undecided.map((record) => ({
+          violationId: record.violationId,
+          cycle: record.cycle,
+          decision: record.decision,
+          family: record.family,
+          // Branch-level causes, when the refusal came from the repository state
+          // rather than from the family. `request_budget_exhausted` here means
+          // Veben spent its own ceiling, not that the repository was undecidable.
+          branchCauses: record.branches
+            .filter((branch) => !branch.readable)
+            .map((branch) => ({
+              branch: branch.name,
+              // `readable: false` is the branch-level shorthand for "the pass did
+              // not get a tree here". The codes behind it are on the coverage
+              // causes just below, which are repository-wide rather than
+              // per-branch.
+              reason: "branch_not_readable",
+            })),
+        })),
+        coverageComplete: reader?.coverageComplete ?? null,
+        coverageReasons: (reader?.coverageCauses ?? []).map((cause) => cause.code),
+        requestsUsed: reader?.requestsUsed ?? 0,
+        contentReadsUsed: reader?.contentReadsUsed ?? 0,
+      }),
+    );
+  }
 
   // Enforcement is a separate step from deciding, on purpose. A pass that
   // interleaved the two could resolve a cycle and then fail to report it, or
