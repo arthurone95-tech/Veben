@@ -11,11 +11,19 @@ import { signIn, wsId, projectId } from "./support/helpers";
  */
 
 const ROUTES: { name: string; url: string }[] = [
+  { name: "Overview", url: `/overview?ws=${wsId("connected")}` },
   { name: "Projects", url: `/projects?ws=${wsId("connected")}` },
+  // The project-scoped paths are the real routes now. The section-first paths
+  // (e.g. /drift?project=…) still resolve, but only by redirecting here, so
+  // visiting them tested the redirect rather than the page being hydrated.
+  { name: "Project root", url: `/projects/${projectId("foundation")}?ws=${wsId("connected")}` },
+  { name: "Drift", url: `/projects/${projectId("foundation")}/drift?ws=${wsId("connected")}` },
+  { name: "Foundation violations", url: `/projects/${projectId("foundation")}/drift/foundation-violations?ws=${wsId("connected")}` },
+  { name: "Blueprint", url: `/projects/${projectId("blueprint")}/blueprint?ws=${wsId("connected")}` },
+  { name: "As-Built", url: `/projects/${projectId("asbuilt")}/as-built?ws=${wsId("connected")}` },
+  { name: "Inspect", url: `/projects/${projectId("revision")}/inspect?ws=${wsId("connected")}` },
+  { name: "Project History", url: `/projects/${projectId("foundation")}/history?ws=${wsId("connected")}` },
   { name: "History", url: `/history?ws=${wsId("connected")}` },
-  { name: "Drift", url: `/drift?ws=${wsId("connected")}&project=${projectId("foundation")}` },
-  { name: "Blueprint", url: `/blueprint?ws=${wsId("connected")}&project=${projectId("foundation")}` },
-  { name: "As-Built", url: `/as-built?ws=${wsId("connected")}&project=${projectId("foundation")}` },
   { name: "Settings", url: `/settings?ws=${wsId("connected")}` },
   { name: "Connections", url: `/connections?ws=${wsId("connected")}` },
 ];

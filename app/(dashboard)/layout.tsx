@@ -16,8 +16,6 @@ export default async function DashboardLayout({
   return (
     <AppShell
       workspaceId={shell.workspaceId}
-      activeProjectId={shell.activeProjectId}
-      projects={shell.projects}
       userEmail={user.email ?? ""}
     >
       {children}

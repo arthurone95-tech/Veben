@@ -65,7 +65,6 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { CreateWorkspaceDialog } from "@/components/shared/create-workspace-dialog";
-import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 
 const SECTION_ICONS: Record<string, typeof ActivityIcon> = {
   // The project root, listed so there is a way back to it from inside a project.
@@ -375,15 +374,10 @@ const pathname = usePathname() ?? "";
 
 export function AppShell({
   workspaceId,
-  activeProjectId,
-  projects,
   userEmail,
   children,
 }: {
   workspaceId: string | null;
-  /** Remembered project, so its sections stay reachable from workspace pages. */
-  activeProjectId: string | null;
-  projects: { id: string; name: string }[];
   userEmail: string;
   children: React.ReactNode;
 }) {
@@ -393,12 +387,6 @@ export function AppShell({
   const wsParam = searchParams.get("ws");
   const [workspaces, setWorkspaces] = React.useState<{ id: string; name: string }[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = React.useState<string | null>(wsParam);
-
-  // On a project-scoped page the URL is the authority; elsewhere fall back to the
-  // remembered project, so the sidebar does not point at Project A while the user
-  // is actually looking at Project B.
-  const pathProjectId = projectIdInPath(pathname);
-  const currentProjectId = pathProjectId ?? activeProjectId;
 
   React.useEffect(() => {
     listWorkspacesAction().then((rows) => {
@@ -461,22 +449,13 @@ export function AppShell({
                 />
           </div>
           {/*
-            Project switching lives in one place per page type: the project-scoped
-            layout owns it inside `/projects/[projectId]/**` (where it has that
-            project's own authorized list), and the sidebar owns it on
-            workspace-level pages. Rendering both would show two switchers on the
-            same screen, and the sidebar copy could not know about projects in
-            another workspace.
+            Project switching belongs to the project-scoped layout inside
+            `/projects/[projectId]/**`, which has that project's own authorized
+            list. The sidebar does not repeat it: it had no workspace-scoped list
+            to offer, and deciding *whether* to render it from the pathname made
+            the shell's markup depend on a value that is not guaranteed to be
+            present on the first client render (docs/14).
           */}
-          {currentProjectId && pathProjectId === null ? (
-            <div className="border-t border-border px-2 pt-2">
-              <ProjectSwitcher
-                projects={projects}
-                projectId={currentProjectId}
-                className="w-full"
-              />
-            </div>
-          ) : null}
         </SidebarHeader>
         <SidebarContent>
           <AppNav />

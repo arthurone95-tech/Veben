@@ -49,17 +49,10 @@ describe("AppShell sidebar", () => {
     auth.signOut.mockResolvedValue(undefined);
   });
 
-  const PROJECTS = [
-    { id: "p1", name: "Alpha Project" },
-    { id: "p2", name: "Beta Project" },
-  ];
-
   const renderShell = (overrides: Record<string, unknown> = {}) =>
     render(
       <AppShell
         workspaceId={null}
-        activeProjectId="p1"
-        projects={PROJECTS}
         userEmail="test@example.com"
         {...overrides}
       >
@@ -121,9 +114,9 @@ describe("AppShell sidebar", () => {
     expect(screen.queryByRole("link", { name: "Drift" })).not.toBeInTheDocument();
   });
 
-  it("takes the project from the URL, not from the remembered one", () => {
+  it("takes the project from the URL, not from a remembered one", () => {
     nav.usePathname.mockReturnValue("/projects/p2/drift");
-    renderShell({ activeProjectId: "p1" });
+    renderShell();
     expect(screen.getByRole("link", { name: "Drift" })).toHaveAttribute(
       "href",
       "/projects/p2/drift",
@@ -152,8 +145,6 @@ describe("AppShell sidebar", () => {
     rerender(
       <AppShell
         workspaceId={null}
-        activeProjectId="p1"
-        projects={PROJECTS}
         userEmail="test@example.com"
       >
         body
@@ -181,12 +172,22 @@ describe("AppShell sidebar", () => {
     expect(drift).toHaveAttribute("data-active");
   });
 
-  it("keeps the project switcher available on a workspace-level page", () => {
-    // The remembered project still matters here: it is what the switcher shows.
-    nav.usePathname.mockReturnValue("/overview");
-    renderShell();
+  it.each(["/overview", "/projects", "/settings", "/pricing"])(
+    "keeps the sidebar free of a project switcher on %s",
+    (path) => {
+      // The switcher belongs to the project-scoped layout. Repeating it in the
+      // sidebar showed a dropdown that could only offer the remembered project,
+      // and its presence depended on the pathname (docs/14).
+      nav.usePathname.mockReturnValue(path);
+      renderShell();
+      expect(screen.queryByRole("combobox", { name: /current project/i })).not.toBeInTheDocument();
+    },
+  );
 
-    expect(screen.getByRole("combobox", { name: /project/i })).toBeInTheDocument();
+  it("keeps the sidebar free of a project switcher on a project page too", () => {
+    nav.usePathname.mockReturnValue("/projects/p1/drift");
+    renderShell();
+    expect(screen.queryByRole("combobox", { name: /current project/i })).not.toBeInTheDocument();
   });
 
   it("highlights the General items when on their routes", () => {
@@ -196,8 +197,6 @@ describe("AppShell sidebar", () => {
     rerender(
       <AppShell
         workspaceId={null}
-        activeProjectId="p1"
-        projects={PROJECTS}
         userEmail="test@example.com"
       >
         body
@@ -209,8 +208,6 @@ describe("AppShell sidebar", () => {
     rerender(
       <AppShell
         workspaceId={null}
-        activeProjectId="p1"
-        projects={PROJECTS}
         userEmail="test@example.com"
       >
         body
@@ -223,8 +220,6 @@ describe("AppShell sidebar", () => {
     rerender(
       <AppShell
         workspaceId={null}
-        activeProjectId="p1"
-        projects={PROJECTS}
         userEmail="test@example.com"
       >
         body
