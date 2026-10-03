@@ -64,6 +64,7 @@ import { getUserEmailById } from "@/lib/supabase/admin";
 import { sendSystemAlertEmail } from "@/lib/email/templates";
 import { getAppUrl } from "@/lib/utils/app-url";
 import { safeFailureMessage } from "@/lib/utils/safe-failure-message";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
   evaluateRuleDeterministic,
   type RuleEvidence,
@@ -901,7 +902,7 @@ async function notifyOwnerOfNewViolations(projectId: string, breachedRules: stri
         `${breachedRules.length} new Foundation violation${breachedRules.length === 1 ? "" : "s"} ` +
         `detected for project "${project.name}". Recent commits breach the rule${breachedRules.length === 1 ? "" : "s"} ` +
         `${rulesText}. Review the committed changes so drift is caught before it compounds.`,
-      actionUrl: `${getAppUrl()}/drift?project=${encodeURIComponent(projectId)}`,
+      actionUrl: `${getAppUrl()}${projectHref(projectId, "drift/foundation-violations")}`,
       actionLabel: "Review violations",
     });
   } catch {

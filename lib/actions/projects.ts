@@ -1,10 +1,10 @@
 "use server";
 
 import { z } from "zod";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { deviations, projects, snapshots } from "@/lib/db/schema";
+import { deviations, projects, snapshots, foundationViolations } from "@/lib/db/schema";
 import { requireUserId } from "./auth";
 import { getOwnedWorkspaceOrNull, getProjectWithAccess } from "@/lib/db/access";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
@@ -159,4 +159,177 @@ export async function getProjectsOverviewAction(workspaceId: string) {
   );
 
   return overview;
+}
+
+/**
+ * Workspace-level overview: every project at a glance, plus the few totals that
+ * only make sense across all of them.
+ *
+ * Reads as one pass per question with the questions issued together, so the
+ * page costs a fixed handful of queries rather than growing with the number of
+ * projects. Access is checked up front, so a workspace the signed-in user does
+ * not own yields nothing rather than someone else's project names.
+ */
+export async function getWorkspaceOverviewAction(workspaceId: string) {
+  const userId = await requireUserId();
+  const workspace = await getOwnedWorkspaceOrNull(userId, workspaceId);
+  if (!workspace) return null;
+
+  const rows = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.workspaceId, workspaceId))
+    .orderBy(projects.name);
+
+  const projectIds = rows.map((p) => p.id);
+
+  const [blueprints, latestDeviations, lastCaptures, openViolations] = await Promise.all([
+    Promise.all(projectIds.map((id) => getLatestBlueprint(id))),
+    projectIds.length
+      ? db
+          .select({
+            projectId: snapshots.projectId,
+            score: deviations.score,
+            method: deviations.method,
+            at: snapshots.capturedAt,
+          })
+          .from(deviations)
+          .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
+          .where(inArray(snapshots.projectId, projectIds))
+          .orderBy(desc(snapshots.capturedAt))
+      : Promise.resolve([]),
+    projectIds.length
+      ? db
+          .select({ projectId: snapshots.projectId, at: snapshots.capturedAt })
+          .from(snapshots)
+          .where(inArray(snapshots.projectId, projectIds))
+          .orderBy(desc(snapshots.capturedAt))
+      : Promise.resolve([]),
+    projectIds.length
+      ? db
+          .select({ projectId: foundationViolations.projectId })
+          .from(foundationViolations)
+          .where(
+            and(
+              inArray(foundationViolations.projectId, projectIds),
+              eq(foundationViolations.status, "open"),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  // The Deviation query is ordered newest-first across all projects, so the first
+  // row seen for a project is its latest score.
+  const latestByProject = new Map<string, (typeof latestDeviations)[number]>();
+  for (const row of latestDeviations) {
+    if (!latestByProject.has(row.projectId)) latestByProject.set(row.projectId, row);
+  }
+  const lastCaptureByProject = new Map<string, Date>();
+  for (const row of lastCaptures) {
+    if (!lastCaptureByProject.has(row.projectId)) lastCaptureByProject.set(row.projectId, row.at);
+  }
+  const openByProject = new Map<string, number>();
+  for (const row of openViolations) {
+    openByProject.set(row.projectId, (openByProject.get(row.projectId) ?? 0) + 1);
+  }
+
+  const items = rows.map((project, index) => {
+    const bp = blueprints[index];
+    const dev = latestByProject.get(project.id) ?? null;
+    return {
+      id: project.id,
+      name: project.name,
+      repoUrl: project.repoUrl,
+      blueprintVersion: bp?.version ?? null,
+      isLocked: bp?.isLocked ?? false,
+      latestScore: dev?.score ?? null,
+      latestBand: dev
+        ? deviationBand(dev.score, dev.method === "embeddings" ? "embeddings" : "lexical")
+        : null,
+      latestAt: dev?.at.toISOString() ?? null,
+      openViolations: openByProject.get(project.id) ?? 0,
+    };
+  });
+
+  const bands = items.map((i) => i.latestBand).filter((b): b is NonNullable<typeof b> => b !== null);
+  // "Worst" is ordered by severity, not alphabetically.
+  const severity: Record<string, number> = { "on-track": 0, minor: 1, major: 2 };
+  const worstBand =
+    bands.length === 0
+      ? null
+      : bands.reduce((worst, band) =>
+          severity[band] > severity[worst] ? band : worst,
+        );
+
+  return {
+    workspaceName: workspace.name,
+    items,
+    totals: {
+      projectCount: items.length,
+      lockedBlueprintCount: items.filter((i) => i.isLocked).length,
+      openViolationCount: items.reduce((sum, i) => sum + i.openViolations, 0),
+      worstBand,
+      lastCapturedAt: items
+        .map((i) => lastCaptureByProject.get(i.id)?.toISOString() ?? null)
+        .filter((at): at is string => at !== null)
+        .sort()
+        .at(-1) ?? null,
+    },
+  };
+}
+/**
+ * One project's own summary, for the project overview page.
+ *
+ * Deliberately read as a single pass over independent questions rather than by
+ * calling the per-section actions: the overview only needs headline state, and
+ * mounting six section actions here would multiply the queries a page load
+ * already pays for.
+ *
+ * Access is checked up front, so this returns null for a project the signed-in
+ * user does not own.
+ */
+export async function getProjectOverviewAction(projectId: string) {
+  const userId = await requireUserId();
+  const access = await getProjectWithAccess(userId, projectId);
+  if (!access) return null;
+  const id = access.project.id;
+
+  const [blueprint, latestDeviation, lastSnapshot, openViolations] = await Promise.all([
+    getLatestBlueprint(id),
+    db
+      .select({ score: deviations.score, method: deviations.method, at: snapshots.capturedAt })
+      .from(deviations)
+      .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
+      .where(eq(snapshots.projectId, id))
+      .orderBy(desc(snapshots.capturedAt))
+      .limit(1),
+    db
+      .select({ at: snapshots.capturedAt })
+      .from(snapshots)
+      .where(eq(snapshots.projectId, id))
+      .orderBy(desc(snapshots.capturedAt))
+      .limit(1),
+    db
+      .select({ id: foundationViolations.id })
+      .from(foundationViolations)
+      .where(and(eq(foundationViolations.projectId, id), eq(foundationViolations.status, "open")))
+      .limit(1),
+  ]);
+
+  const deviation = latestDeviation[0] ?? null;
+
+  return {
+    id,
+    name: access.project.name,
+    repoUrl: access.project.repoUrl,
+    blueprintVersion: blueprint?.version ?? null,
+    isLocked: blueprint?.isLocked ?? false,
+    latestScore: deviation?.score ?? null,
+    latestBand: deviation
+      ? deviationBand(deviation.score, deviation.method === "embeddings" ? "embeddings" : "lexical")
+      : null,
+    latestAt: deviation?.at.toISOString() ?? null,
+    lastCapturedAt: lastSnapshot[0]?.at.toISOString() ?? null,
+    hasOpenViolations: openViolations.length > 0,
+  };
 }

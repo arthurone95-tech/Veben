@@ -4,13 +4,25 @@ import { AsBuiltDashboard } from "@/components/as-built/as-built-dashboard";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
-  useParams: () => ({}),
 }));
 
 vi.mock("@/lib/actions/inspect", () => ({ captureAsBuiltAction: vi.fn() }));
 
-const AS_BUILT = {
+const SNAPSHOT = {
+  id: "snap-1",
+  commitSha: "abc1234",
+  capturedAt: "2026-09-20T10:00:00.000Z",
+  deployed: false,
+  state: "manual",
+  environment: null,
+  url: null,
+  deployedAt: null,
+  deviation: 0.1,
+  deviationId: "dev-1",
+  band: "minor" as const,
+};
+
+const EMPTY_AS_BUILT = {
   capture: null,
   snapshots: [],
   commits: [],
@@ -20,34 +32,50 @@ const AS_BUILT = {
   foundationBreaches: 2,
 };
 
-function renderDashboard(overrides: Record<string, unknown> = {}) {
+function renderDashboard(
+  overrides: Record<string, unknown> = {},
+  asBuilt: Record<string, unknown> = EMPTY_AS_BUILT,
+) {
   return render(
     <AsBuiltDashboard
-      projects={[{ id: "p1", name: "Test Project" }]}
       projectId="p1"
-      asBuilt={AS_BUILT}
+      asBuilt={asBuilt as never}
       inspections={[]}
-      hasWorkspace
-      workspaceId="ws1"
       {...overrides}
     />,
   );
 }
 
-describe("AsBuiltDashboard workspace-aware links", () => {
-  it("carries the workspace into the Drift link", () => {
+describe("AsBuiltDashboard project-scoped links", () => {
+  it("links to Drift under the same project", () => {
     renderDashboard();
 
-    // With only the project id, the Drift route resolves the workspace from the
-    // persisted cookie and can land on a different workspace's project.
+    // The project in the path decides the workspace, so no workspace or project
+    // query parameter is needed for the link to resolve correctly.
     const link = screen.getByRole("link", { name: /see Drift/i });
-    expect(link.getAttribute("href")).toBe("/drift?ws=ws1&project=p1");
+    expect(link.getAttribute("href")).toBe("/projects/p1/drift");
   });
 
-  it("omits the workspace parameter when there is no workspace", () => {
-    renderDashboard({ workspaceId: null });
+  it("keeps the project in every sub-section link", () => {
+    renderDashboard({}, { ...EMPTY_AS_BUILT, snapshots: [SNAPSHOT] });
 
-    const link = screen.getByRole("link", { name: /see Drift/i });
-    expect(link.getAttribute("href")).toBe("/drift?project=p1");
+    const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    const expandHrefs = hrefs.filter(
+      (href) => typeof href === "string" && href.includes("/as-built/"),
+    );
+
+    expect(expandHrefs.length).toBeGreaterThan(0);
+    for (const href of expandHrefs) {
+      expect(href).toMatch(/^\/projects\/p1\/as-built\//);
+      // No workspace or project query parameter can fall out of step with the path.
+      expect(href).not.toContain("?");
+    }
+  });
+
+  it("builds sub-section links from the URL project, not from a query parameter", () => {
+    renderDashboard({ projectId: "p9" }, { ...EMPTY_AS_BUILT, snapshots: [SNAPSHOT] });
+
+    const hrefs = Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("/projects/p9/as-built/snapshots");
   });
 });

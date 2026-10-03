@@ -1,30 +1,10 @@
-import { redirect } from "next/navigation";
-import { listWorkspacesAction } from "@/lib/actions/workspaces";
-import { listProjectsAction } from "@/lib/actions/projects";
-import { getInspectionPageAction } from "@/lib/actions/inspect";
-import { InspectPage } from "@/components/inspect/inspect-page";
+import { redirectLegacySection, type LegacySearchParams } from "@/lib/utils/legacy-redirect";
 
-export default async function InspectRoute({
+/** Section-first routes predate project-scoped URLs. */
+export default async function LegacyDriftInspectRedirect({
   searchParams,
 }: {
-  searchParams: Promise<{ ws?: string; project?: string; inspection?: string }>;
+  searchParams: Promise<LegacySearchParams>;
 }) {
-  const { ws, project, inspection } = await searchParams;
-  const workspaces = await listWorkspacesAction();
-  const workspaceId =
-    ws && workspaces.some((w) => w.id === ws) ? ws : (workspaces[0]?.id ?? null);
-  if (workspaces.length > 0 && !workspaceId) redirect("/drift/inspect");
-
-  const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
-  const projectId = project && projects.some((p) => p.id === project) ? project : null;
-  const data = projectId && inspection ? await getInspectionPageAction(projectId, inspection) : null;
-
-  return (
-    <InspectPage
-      projects={projects.map((p) => ({ id: p.id, name: p.name }))}
-      projectId={projectId}
-      data={data}
-      workspaceId={workspaceId}
-    />
-  );
+  await redirectLegacySection("/drift/inspect", await searchParams);
 }

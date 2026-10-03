@@ -42,10 +42,9 @@ import {
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
-import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { FoundationRulesCard } from "@/components/blueprint/foundation-rules-card";
 import { RevisionLogCard } from "@/components/blueprint/revision-log-card";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
   MarkdownEditor,
   type MarkdownEditorHandle,
@@ -114,28 +113,18 @@ function clearDraft(projectId: string) {
 }
 
 export function BlueprintPage({
-  projects,
   projectId,
   blueprint: serverBlueprint,
   revisions: serverRevisions,
-  hasWorkspace,
-  workspaceId = null,
   expanded = false,
-  persistBasePath = "/blueprint",
 }: {
-  projects: { id: string; name: string }[];
   projectId: string | null;
   blueprint: BlueprintView | null;
   revisions: BlueprintRevision[];
-  hasWorkspace: boolean;
-  workspaceId?: string | null;
-  /** Dedicated /blueprint/editor page: full-height working surface + breadcrumb. */
+  /** Dedicated editor page: full-height working surface. */
   expanded?: boolean;
-  /** Base path used for project persistence / picker on the current page. */
-  persistBasePath?: string;
 }) {
   const router = useRouter();
-  usePersistedProject({ projects, projectId, basePath: persistBasePath });
   // Server data is mirrored into local state so mutations reflect immediately
   // instead of waiting on a router refresh / remount (fixes stale header,
   // badge, editor mode and Revision Log after lock / unlock / revision).
@@ -218,31 +207,12 @@ export function BlueprintPage({
     }
   }, [projectId, serverVersion]);
 
-  if (!hasWorkspace) {
-    return (
-      <EmptyState
-        icon={<FileTextIcon className="size-6" />}
-        title="No workspace yet"
-        description="Create a workspace and a project before locking a Blueprint."
-      />
-    );
-  }
   if (!projectId) {
     return (
       <div>
-        {expanded ? (
-          <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
-            <PageBreadcrumb
-              items={[{ label: "Blueprint", href: "/blueprint" }, { label: "editor" }]}
-            />
-            <ProjectPicker projects={projects} value={null} basePath={persistBasePath} />
-          </div>
-        ) : (
-          <div className="space-y-6">
-            <h1 className="font-sans text-2xl font-semibold tracking-tight">Current Blueprint</h1>
-            <ProjectPicker projects={projects} value={null} basePath={persistBasePath} />
-          </div>
-        )}
+        <div className="space-y-6">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">Current Blueprint</h1>
+        </div>
         <div className={cn("space-y-6", expanded && "mt-4 md:mt-5")}>
           <EmptyState
             icon={<FileTextIcon className="size-6" />}
@@ -255,11 +225,8 @@ export function BlueprintPage({
   }
   const pid = projectId;
 
-  const baseParams = new URLSearchParams();
-  if (workspaceId) baseParams.set("ws", workspaceId);
-  if (projectId) baseParams.set("project", projectId);
-  const editorExpandUrl = `/blueprint/editor?${baseParams.toString()}`;
-  const revisionsExpandUrl = `/blueprint/revisions?${baseParams.toString()}`;
+  const editorExpandUrl = projectHref(projectId, "blueprint/editor");
+  const revisionsExpandUrl = projectHref(projectId, "blueprint/revisions");
 
   function openEditor() {
     router.push(editorExpandUrl);
@@ -350,7 +317,7 @@ export function BlueprintPage({
           <div className="flex flex-wrap items-center gap-3">
             <PageBreadcrumb
               items={[
-                { label: "Blueprint", href: `/blueprint?${baseParams.toString()}` },
+                { label: "Blueprint", href: projectHref(projectId, "blueprint") },
                 { label: "editor" },
               ]}
             />
@@ -362,7 +329,6 @@ export function BlueprintPage({
               <Badge variant="outline">Not locked</Badge>
             )}
           </div>
-          <ProjectPicker projects={projects} value={projectId} basePath={persistBasePath} />
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -376,7 +342,6 @@ export function BlueprintPage({
               <Badge variant="outline">Not locked</Badge>
             )}
           </div>
-          <ProjectPicker projects={projects} value={projectId} basePath={persistBasePath} />
         </div>
       )}
 
@@ -551,7 +516,7 @@ export function BlueprintPage({
         </Dialog>
       )}
 
-      <FoundationRulesCard projectId={pid} workspaceId={workspaceId} />
+      <FoundationRulesCard projectId={pid} />
       </div>
     </div>
   );

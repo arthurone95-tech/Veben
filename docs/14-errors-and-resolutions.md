@@ -1629,3 +1629,102 @@ The ninth is in `tests/unit/foundation-resolution.test.ts`, where the existing e
 The live repository was then re-read with the fix in place, GitHub reads only, no writes: **10 requests charged**, and the backup branch went from 12 reads to **3 fetches with 9 reused**. The four starved rules now return real verdicts, three `violated` on their genuine `.env` and `.key` candidates and one `violated` on `.exe`/`.bin`, leaving only the three intentionally ineligible families (`semantic_rule_not_expressible_as_predicate`, `commit_message_not_repository_state`) as `insufficient`. No rule became `satisfied` that was not already satisfied.
 
 - **What we learned:** (a) **A budget must be charged per fact, not per question.** The allowance was a proxy for work, and the moment one fact answers several questions the proxy inverted into a defect. (b) **Fail-closed can hide a defect as easily as it prevents one.** Every affected rule reported `insufficient` rather than a false `satisfied`, which is why the green suite proved nothing; unknown has to be explainable, not merely unknown. (c) **Order-dependent behaviour needs an order-independent test.** The regression drives the same read through four rules, which fails on the old code regardless of rule order. (d) **Key a cache by the strongest fact you have.** The commit, not the path, is what makes reuse safe, and it is also what makes it shareable across branches instead of only across rules. (e) **Decide per-read, not per-outcome.** Caching successes and skipping failures would have made the reuse worse than having none.
+### 96. Navigational anchors rendered with `Button` announce as buttons, not links
+
+While migrating the section pages to project-scoped URLs, a test that looked for the "Open Blueprint" action with `getByRole("link", { name: /open blueprint/i })` could not find it, even though the element was present, carried the correct `href`, and contained the expected text.
+
+**Cause.** The shared `Button` forces `role="button"` onto whatever it renders, including when it is given a real `<a href>` through its `render` prop. The rendered element came out as `<a href="/projects/p1/blueprint" role="button" tabindex="0" data-slot="button">`. An explicit `role` overrides the implicit mapping from the tag, so the accessibility tree exposed a **button**, and `getByRole("link")` correctly returned nothing. The pattern is used throughout the codebase wherever a Button is dressed as a navigation link.
+
+This was pre-existing and is not a regression from the navigation work. It matters more now, because the switcher and the section links are the primary way to move between projects and sections: a screen-reader user is told "button" where the control navigates, and the link list a user relies on to navigate comes up short.
+
+- **Resolution.** `Button` now inspects its `render` target and drops the forced role when that target is a real navigation link. The signal is `href` on the rendered element, not the element's type, because the target is usually `next/link` rather than a literal `<a>`, and an `<a>` without `href` is not a link. Base UI merges props rightmost-wins, so passing `role={undefined}` overwrites the value it would otherwise supply and React omits the attribute entirely.
+
+Base UI was already handling the rest of the case correctly: `useButton` detects a valid link element and skips its click and keyboard handling, so `role="button"` was the only part of the output that was wrong. Removing it leaves the anchor's native semantics intact, with the button styling unchanged.
+
+- **Verification.** `pnpm type-check` exit 0. `pnpm test` **987/991**, with the four failures being tests that had encoded the defect as their premise; `pnpm test` then passed **991/991** once they were corrected. The corrected tests assert `getByRole("link", ...)` and read `href` from the element itself rather than from an `closest("a")` shim.
+- **Tests that had encoded the defect.** `home.test.tsx` looked up both CTAs by `role="button"` with a comment reading "Base UI Button-as-link renders an `<a role="button">`". `pricing-page.test.tsx` found the anonymous Pro CTA as a button and then reached for `.closest("a")` to read its href. `foundation-rules-card.test.tsx` did the same for the open-alerts link. All four now query the link role directly, which is both simpler and the stronger assertion: it fails if the role regresses.
+- **What we learned:** (a) **An explicit `role` wins over the element, so a styling component can quietly change what a control *is*.** `href` and `role` are both attributes, and it is easy to treat them as interchangeable. (b) **A missing element and a mislabelled element look identical to a test.** The failure mode to suspect first is not "it did not render" but "it rendered as something else". (c) **`getByRole` failing while the DOM is correct is a finding, not a test to be deleted.** Writing the query against the accessibility tree surfaced a real accessibility defect that a `querySelector` assertion would have hidden forever. (d) **A `closest("a")` shim hides the defect it was written to work around.** Reaching past a mislabelled control to read the attribute it really cares about is a reasonable short-term move and a bad long-term one, because it keeps the wrong role alive. (e) **A comment asserting a wrong behaviour is worse than no comment.** The line in `home.test.tsx` recorded the bug as if it were the contract, which would have made the fix look like a regression.
+
+### 97. A legacy link naming an unavailable project silently opened a different one
+
+The section-first routes became redirects during the navigation work, and each one resolves the project out of the old `?project=` parameter before rebuilding a project-scoped URL. The comment on that resolver stated that a project belonging to someone else "resolves to no project at all", sending the visitor to the project directory rather than guessing.
+
+**Cause.** The code did not do that. It validated `params.project` against the user's projects and, on a miss, fell through to `resolveProjectId(undefined, projects)` — the same fallback used when the parameter was *absent*. The two cases have opposite intents, and collapsing them meant a request for `?project=someone-elses` was answered with whatever the persisted-cookie or default-project preference happened to point at. The fallback existed for a bookmark with no project at all, which is a genuinely different situation from a bookmark naming a project that is not available.
+
+The gap was invisible because the function's own comment described the correct behaviour, and its tests had been written against the implementation. A reviewer reading the comment would have concluded the code was safe.
+
+- **Resolution.** An explicit `project` now returns null unless it belongs to the requested workspace, and the fallback is consulted only when no project was named. A `ws` naming a workspace the user does not own is treated the same way: no guessing. The two cases are documented as deliberately different, because "the project I asked for is gone" and "you have not picked a project yet" should not produce the same destination.
+
+- **Verification.** `pnpm type-check` exit 0. New `tests/unit/legacy-redirect.test.ts`, 8 tests: the four resolution policies (own project, unavailable project, stale workspace, no project named), no-workspaces, and three redirect outcomes including the allowlist boundary. `pnpm test` 991/991.
+- **What we learned:** (a) **A fallback and an absent input are different problems.** "Not specified, pick for me" and "specified, but not available" both arrive as a falsy or mismatched value, and folding them together is how a redirect ends up somewhere the user did not ask for. (b) **A comment describing the intended behaviour is evidence, not a guarantee.** The mismatch here was between a correct comment and wrong code, so the docs actively hid the defect; the tests, written after the code, locked it in. (c) **Ask what each input means before sharing a code path between them.** The shared `resolveProjectId` call was the kind of reuse that looks tidy and changes the answer.
+
+### 98. Every project page threw: a layout cannot write a cookie
+
+Clicking any project in the sidebar produced `Something went wrong while loading this page`, with `Runtime Error: Cookies can only be modified in a Server Action or Route Handler`, thrown from `app/(dashboard)/projects/[projectId]/layout.tsx:33`.
+
+**Cause.** The project-scoped layout recorded the last-visited project with `store.set(...)` on `await cookies()`. Next.js 15 permits cookie writes only in a Server Action, a Route Handler, or middleware. A layout is a render, so the write threw during render, and because it is in the layout *above* every project page, the failure took out the entire project section rather than one page. Nothing about the change was visible in type-check, lint, or tests: `cookies().set()` is correctly typed, and no unit test renders a layout inside a request, so all 991 tests were green while every project page was broken in the browser.
+
+The mistake was choosing the location from what the code needed to do (remember the visit during this render) rather than from what the framework permits in that phase.
+
+- **Resolution.** The write moved to `lib/supabase/middleware.ts`, which runs for every request and may set cookies on the response. The layout now only authorizes and renders.
+
+The cookie name moved to a new `lib/utils/project-cookie.ts`, because the existing `persisted-project.ts` imports `next/headers` and middleware must not pull that in. `persisted-project.ts` re-exports both names, so no caller changed.
+
+The id is read from the path without an access check, which is safe because the cookie is a preference only: `resolveProjectId` re-validates it against the signed-in user's own projects on every read, so a forged value cannot widen access. It is nonetheless required to look like a UUID before being written, so an arbitrary string cannot be planted in a cookie this application owns.
+
+The write is applied *after* the middleware's own redirects, so a request bounced to `/login` is not recorded as a project visit.
+
+The "which project is this path for" rule now has one implementation, `projectIdInPath` in `lib/utils/project-paths.ts`. `AppShell` had its own copy of the same four lines; two definitions of a path rule is how the next change breaks one and not the other.
+
+- **Verification.** `pnpm type-check` exit 0. New `tests/unit/middleware-project-cookie.test.ts`, 6 tests: the cookie is written for a project root and a nested section, not for `/projects` or any workspace-level path, not for a non-UUID segment, and not on a redirect to login. `projectIdInPath` gains two cases in `tests/unit/project-paths.test.ts`. `pnpm test` 999/999 across 87 files.
+### 99. Clicking Inspect in the sidebar reported "Inspection not found"
+
+Clicking Inspect in the sidebar, or opening a project and choosing Inspect, landed on `Inspection not found — The inspection you opened could not be found for this project.` No id was ever involved, so nothing was actually missing.
+
+**Cause.** The page read `?inspection=` and passed the result straight through as the inspection to display:
+
+```ts
+const data = inspection ? await getInspectionPageAction(...) : null;
+```
+
+With no query param the page therefore asked for nothing and received `null`, and the component's single "no data" branch rendered that as a failed lookup. This was latent before project-scoped URLs: the section was only ever reached from a click on a specific inspection row, which always carried `?inspection=<id>`. Adding a sidebar link that points at the *section* made the normal arrival the broken one. The check was written to catch an inspection from another project, which is a real case, and silently absorbed "the user did not specify one" into the same branch.
+
+- **Resolution.** No id now means "show me the section": the page resolves the most recent inspection via `listInspectionsAction` (already authorized, newest first) and loads it. A project with no inspections gets a different message — "No inspections yet", explaining what an inspection is and offering a way to start one — because "none exist yet" and "the one you asked for is gone" are different situations and must not share a message. `InspectPage` takes an explicit `emptyReason`, so the two cannot collapse back together by accident.
+
+### 100. "Projects" stayed highlighted in the sidebar on every project page
+
+The Projects link in the sidebar appeared selected at all times, including on pages far from the project directory, so the sidebar gave no clue which page the user was on.
+
+**Cause.** Active state for non-section items was a prefix match:
+
+```ts
+pathname === href || pathname.startsWith(`${href}/`)
+```
+
+Project pages live *under* `/projects` — `/projects/p1/drift` — so that test was true for every page of every project. The rule that worked for `/settings` and `/docs` was wrong for `/projects`, because that path is a namespace rather than a page, and nothing distinguished the two cases.
+
+- **Resolution.** `isNavItemActive` in `lib/utils/dashboard-nav.ts` now decides by kind. A workspace item is current only when no project is open; a project-section item is current only when the path is inside the project the item points at and the section segment matches, which also keeps a nested page such as `/as-built/snapshots` marked correctly. The old `isActiveSection`/`isActivePath` pair in `app-shell.tsx` was removed rather than left in place, and the rule now lives beside `buildDashboardNav` where it can be tested without a renderer.
+
+- **Verification.** New `tests/unit/dashboard-nav.test.ts`, 11 tests, including that "Projects" is current on `/projects` but on no project page, that a nested sub-page keeps its section current, and that a section belonging to a remembered project does not light up on another project's page. `InspectPage` gains two cases distinguishing the two empty states. `pnpm type-check` exit 0, `pnpm lint` 0 errors, `pnpm build` compiled.
+
+- **What we learned:** (a) **`buildDashboardNav` had no tests at all**, so the file the sidebar's entire behaviour rests on was unguarded; two of these three defects lived in or beside it. (b) **A prefix match is only correct when the prefix is a page and not a namespace.** `/projects` is the parent of every project route, so "inside" and "is" are different questions and only one of them can be answered with `startsWith`. (c) **Two different failures shared one error message**, which is why the first defect looked like a data problem and the second like a styling problem. (d) **Adding a link to a section is a small change with a wide effect**: the destination had only ever been reached one way, so its no-argument behaviour had never been exercised.
+
+### 101. Every project's sections were listed three times over
+
+Reported as: the same sections appear in the sidebar, then again on the project overview page after opening a project, and again beside the project list on the Projects directory, and it is not obvious which of them is meant to be used.
+
+**Cause.** Not a coding mistake so much as three additions that were each reasonable alone and collectively redundant:
+
+1. The sidebar listed the project's sections.
+2. `ProjectOverview` then rendered a "Sections" grid of the same five links, so opening a project put an identical list directly under an identical sidebar.
+3. `buildDashboardNav` built those sections from the *remembered* project and rendered them on every page, so on the Projects directory the sidebar offered a previous project's Blueprint and Drift beside the list of projects the user was actually choosing from.
+
+Each was defensible when added; the duplication only became visible once all three existed at once.
+
+- **Resolution.** The sidebar is now the single place a project's sections are listed, and it is the only place the project root appears. `ProjectOverview` reports state — latest Drift band, Blueprint version, Foundation breach, last capture — and nothing else. Sections are built from the project named in the URL rather than the remembered one, and are omitted entirely on workspace-level pages, where the page's own content already names the projects in play.
+
+The project root was added to the sidebar as "Project Overview". Without it the overview page could only be reached from outside the project, so removing the grid would have left no way back to it from within.
+
+- **Verification.** New `tests/unit/project-overview.test.tsx`, 6 tests, including that no section link appears on the overview page. `tests/unit/dashboard-nav.test.ts` rewritten to cover the project root being current on `/projects/<id>`, absent sections on workspace pages, and the URL winning over the remembered project. `tests/unit/app-shell.test.tsx` updated: the project-link cases now render inside a project, and the case asserting the old "remembered project's sections on a workspace-level page" behaviour was replaced with one asserting they are absent.
+
+- **What we learned:** (a) **Duplication is rarely one decision; it is several reasonable ones.** No single change here was wrong, so review each addition on its own terms would not have caught it. The question worth asking is what a user sees on one screen, not whether each piece is justified. (b) **"Remember the last thing" is a useful default and a poor navigation rule.** It made the sidebar describe a project the user was not looking at; deriving navigation from the URL made that class of confusion impossible instead of merely reduced. (c) **Removing a duplicate can remove the only route to something**, which is why the project root had to be added at the same time. (d) **An untested component is a component nobody has looked at.** `ProjectOverview` had no test at all, so a duplicated navigation grid sat there through several rounds of navigation work without being questioned.

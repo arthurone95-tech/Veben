@@ -1,40 +1,10 @@
-import { redirect } from "next/navigation";
-import { getAsBuiltAction, listInspectionsAction } from "@/lib/actions/inspect";
-import { resolveWorkspaceProject } from "../_resolve-workspace-project";
-import { AsBuiltSectionPage } from "@/components/as-built/as-built-section-page";
-import { AsBuiltSectionContent } from "@/components/as-built/as-built-section-content";
+import { redirectLegacySection, type LegacySearchParams } from "@/lib/utils/legacy-redirect";
 
-export default async function InspectionsRoute({
+/** Section-first routes predate project-scoped URLs. */
+export default async function LegacyAsBuiltInspectionsRedirect({
   searchParams,
 }: {
-  searchParams: Promise<{ ws?: string; project?: string }>;
+  searchParams: Promise<LegacySearchParams>;
 }) {
-  const { workspaces, workspaceId, projects, projectId } =
-    await resolveWorkspaceProject(await searchParams);
-  if (workspaces.length > 0 && !workspaceId) redirect("/as-built/inspections");
-
-  const [asBuilt, inspections] = await Promise.all([
-    projectId ? getAsBuiltAction(projectId) : Promise.resolve(null),
-    projectId ? listInspectionsAction(projectId) : Promise.resolve([]),
-  ]);
-
-  return (
-    <AsBuiltSectionPage
-      projects={projects.map((p) => ({ id: p.id, name: p.name }))}
-      projectId={projectId}
-      workspaceId={workspaceId}
-      sectionLabel="Inspections"
-      sectionPath="/as-built/inspections"
-    >
-      {projectId ? (
-        <AsBuiltSectionContent
-          section="inspections"
-          asBuilt={asBuilt}
-          inspections={inspections}
-          projectId={projectId}
-          title="Inspections"
-        />
-      ) : null}
-    </AsBuiltSectionPage>
-  );
+  await redirectLegacySection("/as-built/inspections", await searchParams);
 }

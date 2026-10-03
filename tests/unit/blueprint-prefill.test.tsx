@@ -6,9 +6,6 @@ import { BlueprintPage } from "@/components/blueprint/blueprint-page";
 vi.mock("@/components/blueprint/foundation-rules-card", () => ({
   FoundationRulesCard: () => null,
 }));
-vi.mock("@/components/dashboard/use-persisted-project", () => ({
-  usePersistedProject: () => undefined,
-}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
@@ -41,11 +38,9 @@ describe("BlueprintPage staged-suggestion prefill (docs/16 §3.4)", () => {
     render(
       <StrictMode>
         <BlueprintPage
-          projects={[]}
           projectId="p1"
           blueprint={lockedBlueprint}
           revisions={[]}
-          hasWorkspace
         />
       </StrictMode>,
     );
@@ -64,11 +59,9 @@ describe("BlueprintPage staged-suggestion prefill (docs/16 §3.4)", () => {
     render(
       <StrictMode>
         <BlueprintPage
-          projects={[]}
           projectId="p1"
           blueprint={lockedBlueprint}
           revisions={[]}
-          hasWorkspace
         />
       </StrictMode>,
     );
@@ -100,11 +93,9 @@ describe("BlueprintPage draft persistence (dedicated/expanded editor round-trip)
     render(
       <StrictMode>
         <BlueprintPage
-          projects={[]}
           projectId="p1"
           blueprint={draftBlueprint}
           revisions={[]}
-          hasWorkspace
         />
       </StrictMode>,
     );
@@ -122,7 +113,7 @@ describe("BlueprintPage draft persistence (dedicated/expanded editor round-trip)
     const newer = { ...draftBlueprint, version: 2, content: "Server True North v2" };
     render(
       <StrictMode>
-        <BlueprintPage projects={[]} projectId="p1" blueprint={newer} revisions={[]} hasWorkspace />
+        <BlueprintPage projectId="p1" blueprint={newer} revisions={[]} />
       </StrictMode>,
     );
 
@@ -142,11 +133,9 @@ describe("BlueprintPage draft persistence (dedicated/expanded editor round-trip)
     render(
       <StrictMode>
         <BlueprintPage
-          projects={[]}
           projectId="p1"
           blueprint={draftBlueprint}
           revisions={[]}
-          hasWorkspace
         />
       </StrictMode>,
     );

@@ -25,9 +25,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
-import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
   CommitListItem,
   DeploymentListItem,
@@ -46,41 +45,22 @@ export const AS_BUILT_LIMITS = {
 } as const;
 
 export function AsBuiltDashboard({
-  projects,
   projectId,
   asBuilt,
   inspections,
-  hasWorkspace,
-  workspaceId,
 }: {
-  projects: { id: string; name: string }[];
   projectId: string | null;
   asBuilt: AsBuiltView | null;
   inspections: InspectionRow[];
-  hasWorkspace: boolean;
-  workspaceId: string | null;
 }) {
   const router = useRouter();
-  usePersistedProject({ projects, projectId, basePath: "/as-built" });
   const [capturing, setCapturing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
 
-  const expandHref = (section: string) => {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set("ws", workspaceId);
-    if (projectId) params.set("project", projectId);
-    return `/as-built/${section}?${params.toString()}`;
-  };
-
-  // Carries `ws` as well as `project`. A project id alone lets the target route
-  // fall back to the persisted workspace, which can be a different one, so the
-  // link would land on another project's Foundation alerts.
-  const driftHref = (() => {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set("ws", workspaceId);
-    if (projectId) params.set("project", projectId);
-    return `/drift?${params.toString()}`;
-  })();
+  // The project is in the URL, so every sub-section link carries it structurally
+  // rather than through a query parameter that could drift out of step.
+  const expandHref = (section: string) => projectHref(projectId ?? "", `as-built/${section}`);
+  const driftHref = projectId ? projectHref(projectId, "drift") : "/projects";
 
   async function handleCapture() {
     if (!projectId) return;
@@ -101,20 +81,10 @@ export function AsBuiltDashboard({
     setCapturing(false);
   }
 
-  if (!hasWorkspace) {
-    return (
-      <EmptyState
-        icon={<BoxesIcon className="size-6" />}
-        title="No workspace yet"
-        description="Create a workspace and a project to start tracking the As-Built state."
-      />
-    );
-  }
   if (!projectId) {
     return (
       <div className="space-y-6">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">As-Built</h1>
-        <ProjectPicker projects={projects} value={null} basePath="/as-built" />
         <EmptyState
           icon={<BoxesIcon className="size-6" />}
           title="Select a project"
@@ -144,7 +114,6 @@ export function AsBuiltDashboard({
             {capturing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
             {capturing ? "Capturing…" : "Capture now"}
           </Button>
-          <ProjectPicker projects={projects} value={projectId} basePath="/as-built" />
         </div>
       </div>
 

@@ -1,0 +1,87 @@
+import {
+  PROJECT_SECTIONS,
+  projectHref,
+  projectIdInPath,
+  sectionFromProjectPath,
+} from "@/lib/utils/project-paths";
+
+/**
+ * The dashboard sidebar, described without icons so it can be reasoned about and
+ * tested without a renderer.
+ *
+ * Project sections appear only while a project is open, and point at the project
+ * in the URL. They were previously built from the remembered project and shown on
+ * every page, which meant the sidebar offered Blueprint and Drift of a project
+ * the user was not looking at, duplicated the project rows on the Projects
+ * directory, and repeated again as a grid on the project overview page. The
+ * sidebar is now the single place a project's sections are listed.
+ */
+
+export type NavGroup = "workspace" | "project" | "connections" | "general";
+
+export interface NavItem {
+  label: string;
+  href: string;
+  group: NavGroup;
+  /** The project-section slug this item represents, for active-state matching. */
+  section?: string;
+}
+
+export function buildDashboardNav(projectId: string | null): NavItem[] {
+  const workspace: NavItem[] = [
+    { label: "Overview", href: "/overview", group: "workspace" },
+    { label: "Projects", href: "/projects", group: "workspace" },
+  ];
+
+  // The project root is listed as well, so there is a way back to it from inside
+  // a project; without it the overview page could only be reached from outside.
+  const project: NavItem[] = projectId
+    ? PROJECT_SECTIONS.map((section) => ({
+        label: section.label,
+        href: projectHref(projectId, section.slug),
+        group: "project" as const,
+        section: section.slug,
+      }))
+    : [];
+
+  return [
+    ...workspace,
+    ...project,
+    { label: "Connections", href: "/connections", group: "connections" },
+  ];
+}
+
+export const GENERAL_NAV: NavItem[] = [
+  { label: "Upgrade to Pro", href: "/pricing", group: "general" },
+  { label: "Settings", href: "/settings", group: "general" },
+];
+
+/**
+ * Whether a sidebar item is the page you are on.
+ *
+ * Two things make this less obvious than a string comparison:
+ *
+ * 1. Project pages live *under* `/projects`, because the project id is the first
+ *    path segment. So a plain prefix test makes the workspace "Projects" item
+ *    look current on `/projects/p1/drift` and on every other project page, and
+ *    the directory link stayed highlighted the whole time the user was inside a
+ *    project. A workspace-level item is therefore never current while a project
+ *    is open.
+ * 2. A section item is matched on the section segment rather than the whole
+ *    href, so a nested page such as `/as-built/snapshots` keeps As-Built marked
+ *    as current, and so the item for one project does not light up when a
+ *    different project is open.
+ */
+export function isNavItemActive(pathname: string, item: NavItem): boolean {
+  const pathProjectId = projectIdInPath(pathname);
+
+  if (item.group === "project") {
+    if (!pathProjectId) return false;
+    // The item's href is /projects/<projectId>/<section>.
+    if (pathProjectId !== item.href.split("/")[2]) return false;
+    const section = sectionFromProjectPath(pathname) ?? "";
+    return section.split("/")[0] === (item.section ?? "");
+  }
+  if (pathProjectId) return false;
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}

@@ -1,15 +1,15 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   FolderPlusIcon,
   PlusIcon,
-  ScrollTextIcon,
-  ActivityIcon,
   GitBranchIcon,
 } from "lucide-react";
 import { createProjectAction, updateProjectRepoAction } from "@/lib/actions/projects";
+import { projectHref } from "@/lib/utils/project-paths";
 import { CreateWorkspaceDialog } from "@/components/shared/create-workspace-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -192,27 +192,18 @@ export function ProjectsPage({
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-center gap-1">
+                          {/* One canonical entry point per project: its overview.
+                              Blueprint and Drift used to be the two shortcuts
+                              here, which made it ambiguous which one was the
+                              project's home. */}
                           <Button
-                            size="icon"
+                            size="sm"
                             variant="outline"
-                            className="size-8"
-                            title="Open Blueprint"
-                            aria-label={`Open Blueprint for ${p.name}`}
+                            className="h-8"
                             nativeButton={false}
-                            render={<a href={`/blueprint?project=${p.id}&ws=${workspaceId}`} />}
+                            render={<Link href={projectHref(p.id)} />}
                           >
-                            <ScrollTextIcon className="size-4" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="outline"
-                            className="size-8"
-                            title="Open Drift"
-                            aria-label={`Open Drift for ${p.name}`}
-                            nativeButton={false}
-                            render={<a href={`/drift?project=${p.id}&ws=${workspaceId}`} />}
-                          >
-                            <ActivityIcon className="size-4" />
+                            Open project
                           </Button>
                         </div>
                       </TableCell>

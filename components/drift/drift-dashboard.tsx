@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   ActivityIcon,
   ArrowDownIcon,
@@ -29,11 +29,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
-import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { FoundationAlertsCard } from "@/components/drift/foundation-alerts-card";
 import { SuggestRevision } from "@/components/drift/suggest-revision";
+import { projectHref } from "@/lib/utils/project-paths";
 import { cn } from "cn";
 import {
   Tooltip,
@@ -42,35 +41,15 @@ import {
 } from "@/components/ui/tooltip";
 
 export function DriftDashboard({
-  projects,
   projectId,
   drift,
-  hasWorkspace,
-  workspaceId,
 }: {
-  projects: { id: string; name: string }[];
   projectId: string | null;
   drift: DriftView | null;
-  hasWorkspace: boolean;
-  workspaceId: string | null;
 }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  usePersistedProject({ projects, projectId, basePath: "/drift" });
   const [syncing, setSyncing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
-
-  // A client-side project switch updates the URL before the new server payload
-  // arrives. Rendering `drift` during that window showed the previous project's
-  // Foundation alerts (and every other project-scoped number) under the newly
-  // selected project, which persisted until a manual refresh. When the URL
-  // already points somewhere else, the payload we hold is stale by definition,
-  // so hold a loading state instead of showing it.
-  const urlProjectId = searchParams.get("project");
-  const switchingProject =
-    Boolean(projectId) && urlProjectId !== null && urlProjectId !== projectId;
-  // Keep the header coherent with the URL while the payload is in flight.
-  const displayedProjectId = switchingProject ? urlProjectId : projectId;
 
   // Keep a banner from being attributed to a project it does not belong to.
   const projectIdRef = React.useRef(projectId);
@@ -124,20 +103,10 @@ export function DriftDashboard({
     setSyncing(false);
   }
 
-  if (!hasWorkspace) {
-    return (
-      <EmptyState
-        icon={<ActivityIcon className="size-6" />}
-        title="No workspace yet"
-        description="Create a workspace and a project to start tracking drift."
-      />
-    );
-  }
   if (!projectId) {
     return (
       <div className="space-y-6">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
-        <ProjectPicker projects={projects} value={null} basePath="/drift" />
         <EmptyState
           icon={<ActivityIcon className="size-6" />}
           title="Select a project"
@@ -147,13 +116,10 @@ export function DriftDashboard({
     );
   }
 
-  if (switchingProject || !drift) {
+  if (!drift) {
     return (
-      <div className="space-y-6" aria-busy={switchingProject} data-testid="drift-loading">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
-          <ProjectPicker projects={projects} value={displayedProjectId} basePath="/drift" />
-        </div>
+      <div className="space-y-6" aria-busy="true" data-testid="drift-loading">
+        <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
         <div className="space-y-4" aria-hidden="true">
           <Skeleton className="h-32 w-full" />
           <Skeleton className="h-64 w-full" />
@@ -176,7 +142,7 @@ export function DriftDashboard({
         icon={<TrendingUpIcon className="size-6" />}
         title="Lock the Blueprint first"
         description="Drift is measured against the True North. Lock a Blueprint to enable sync."
-        action={<Button nativeButton={false} render={<a href={`/blueprint?project=${projectId}`} />}>Open Blueprint</Button>}
+        action={<Button nativeButton={false} render={<a href={projectHref(projectId, "blueprint")} />}>Open Blueprint</Button>}
       />,
     );
   }
@@ -211,17 +177,15 @@ export function DriftDashboard({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
-        <ProjectPicker projects={projects} value={displayedProjectId} basePath="/drift" />
       </div>
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
       {states.length > 0 && !drift.latestScore ? <div className="space-y-4">{states}</div> : null}
 
-      <FoundationAlertsCard
+<FoundationAlertsCard
         projectId={projectId}
         violations={drift.violations}
         totalCount={drift.violationsTotal}
-        workspaceId={workspaceId}
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -337,7 +301,7 @@ export function DriftDashboard({
           {drift.commits.length === 0 ? (
             <p className="text-sm text-muted-foreground">No commits synced yet.</p>
           ) : (
-            <CommitList rows={drift.commits} projectId={projectId} workspaceId={workspaceId} />
+            <CommitList rows={drift.commits} projectId={projectId} />
           )}
         </CardContent>
       </Card>
@@ -370,11 +334,9 @@ export function DriftDashboard({
 function CommitList({
   rows,
   projectId,
-  workspaceId,
 }: {
   rows: CommitRow[];
   projectId: string;
-  workspaceId: string | null;
 }) {
   const router = useRouter();
   const [opening, setOpening] = React.useState<string | null>(null);
@@ -386,7 +348,7 @@ function CommitList({
       const result = await createInspectionAction(projectId, null, sha);
       if (result.ok) {
         router.push(
-          `/drift/inspect?${workspaceId ? `ws=${encodeURIComponent(workspaceId)}&` : ""}project=${encodeURIComponent(projectId)}&inspection=${encodeURIComponent(result.inspection.id)}`,
+          `${projectHref(projectId, "inspect")}?inspection=${encodeURIComponent(result.inspection.id)}`,
         );
       }
     } finally {

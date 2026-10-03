@@ -75,7 +75,7 @@ describe("FoundationRulesCard", () => {
     expect(await screen.findByText("No Foundation rules yet")).toBeInTheDocument();
   });
 
-  it("links to Drift when there are open alerts", async () => {
+  it("links to that project's Drift when there are open alerts", async () => {
     actions.getFoundationRulesAction.mockResolvedValue({
       rules: [],
       openViolations: 3,
@@ -83,18 +83,20 @@ describe("FoundationRulesCard", () => {
 
     render(<FoundationRulesCard projectId="p1" />);
 
-    const link = await screen.findByRole("button", { name: "3 open alerts" });
-    expect(link.getAttribute("href")).toBe("/drift?project=p1");
+    // A real anchor, not a button: it only navigates, so it must stay in the
+    // page's list of links for assistive technology.
+    const link = await screen.findByRole("link", { name: "3 open alerts" });
+    expect(link).toHaveAttribute("href", "/projects/p1/drift");
   });
 
-  it("carries the workspace into the Drift link", async () => {
+  it("does not need a workspace parameter to stay in the right project", async () => {
     actions.getFoundationRulesAction.mockResolvedValue({ rules: [], openViolations: 3 });
 
-    render(<FoundationRulesCard projectId="p1" workspaceId="ws1" />);
+    render(<FoundationRulesCard projectId="p1" />);
 
-    // With only the project id, the Drift route resolves the workspace from the
-    // persisted cookie and can land on a different workspace's project.
-    const link = await screen.findByRole("button", { name: "3 open alerts" });
-    expect(link.getAttribute("href")).toBe("/drift?ws=ws1&project=p1");
+    // The project id is in the path, so there is nothing left for a `ws` or
+    // `project` query parameter to disambiguate.
+    const link = await screen.findByRole("link", { name: "3 open alerts" });
+    expect(link.getAttribute("href")).not.toContain("?");
   });
 });

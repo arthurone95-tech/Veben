@@ -38,7 +38,7 @@ describe("SuggestRevision (client)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Review in Blueprint/i }));
     expect(window.sessionStorage.getItem("veben:bprevision:p1")).toBe(JSON.stringify(STAGED));
-    expect(push).toHaveBeenCalledWith("/blueprint?project=p1");
+    expect(push).toHaveBeenCalledWith("/projects/p1/blueprint");
   });
 
   it("shows the clean unavailable state on provider failure and disables Review in Blueprint", async () => {

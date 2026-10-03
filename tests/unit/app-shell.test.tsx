@@ -49,25 +49,85 @@ describe("AppShell sidebar", () => {
     auth.signOut.mockResolvedValue(undefined);
   });
 
-  const renderShell = () =>
+  const PROJECTS = [
+    { id: "p1", name: "Alpha Project" },
+    { id: "p2", name: "Beta Project" },
+  ];
+
+  const renderShell = (overrides: Record<string, unknown> = {}) =>
     render(
-      <AppShell workspaceId={null} userEmail="test@example.com">
+      <AppShell
+        workspaceId={null}
+        activeProjectId="p1"
+        projects={PROJECTS}
+        userEmail="test@example.com"
+        {...overrides}
+      >
         body
       </AppShell>,
     );
 
   const workspaceLinks = [
+    ["Overview", "/overview"],
     ["Projects", "/projects"],
-    ["Blueprint", "/blueprint"],
-    ["Drift", "/drift"],
-    ["As-Built", "/as-built"],
     ["Connections", "/connections"],
-    ["History", "/history"],
   ] as const;
 
   it.each(workspaceLinks)("renders the %s workspace link", (label, href) => {
     renderShell();
     expect(screen.getByRole("link", { name: label })).toHaveAttribute("href", href);
+  });
+
+  const projectLinks = [
+    ["Blueprint", "/projects/p1/blueprint"],
+    ["Drift", "/projects/p1/drift"],
+    ["As-Built", "/projects/p1/as-built"],
+    ["Inspect", "/projects/p1/inspect"],
+    ["History", "/projects/p1/history"],
+  ] as const;
+
+  // Project sections only exist while a project is open, so these run on a path
+  // inside one. They used to run on /projects, where the sections no longer show.
+  it.each(projectLinks)("scopes the %s link to the project in the URL", (label, href) => {
+    nav.usePathname.mockReturnValue("/projects/p1/drift");
+    renderShell();
+    expect(screen.getByRole("link", { name: label })).toHaveAttribute("href", href);
+  });
+
+  it("offers the project root alongside the sections", () => {
+    nav.usePathname.mockReturnValue("/projects/p1/drift");
+    renderShell();
+    expect(screen.getByRole("link", { name: "Project Overview" })).toHaveAttribute(
+      "href",
+      "/projects/p1",
+    );
+  });
+
+  it("offers no project sections on a workspace-level page", () => {
+    // The remembered project is still recorded, but offering its sections here
+    // repeated the project rows already on the Projects directory.
+    nav.usePathname.mockReturnValue("/projects");
+    renderShell();
+    expect(screen.getByRole("link", { name: "Projects" })).toBeInTheDocument();
+    for (const [label] of projectLinks) {
+      expect(screen.queryByRole("link", { name: label })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole("link", { name: "Project Overview" })).not.toBeInTheDocument();
+  });
+
+  it("offers no project sections on the workspace overview", () => {
+    nav.usePathname.mockReturnValue("/overview");
+    renderShell();
+    expect(screen.queryByRole("link", { name: "Drift" })).not.toBeInTheDocument();
+  });
+
+  it("takes the project from the URL, not from the remembered one", () => {
+    nav.usePathname.mockReturnValue("/projects/p2/drift");
+    renderShell({ activeProjectId: "p1" });
+    expect(screen.getByRole("link", { name: "Drift" })).toHaveAttribute(
+      "href",
+      "/projects/p2/drift",
+    );
   });
 
   const generalLinks = [
@@ -82,15 +142,20 @@ describe("AppShell sidebar", () => {
     expect(link).toHaveAttribute("href", href);
   });
 
-  it("highlights the active workspace item, including nested sub-pages", () => {
-    nav.usePathname.mockReturnValue("/drift/inspect");
+  it("highlights the active section, including nested sub-pages", () => {
+    nav.usePathname.mockReturnValue("/projects/p1/as-built/snapshots");
     const { rerender } = renderShell();
-    expect(screen.getByRole("link", { name: "Drift" })).toHaveAttribute("data-active");
+    expect(screen.getByRole("link", { name: "As-Built" })).toHaveAttribute("data-active");
     expect(screen.getByRole("link", { name: "Blueprint" })).not.toHaveAttribute("data-active");
 
-    nav.usePathname.mockReturnValue("/blueprint/diff");
+    nav.usePathname.mockReturnValue("/projects/p1/blueprint/diff");
     rerender(
-      <AppShell workspaceId={null} userEmail="test@example.com">
+      <AppShell
+        workspaceId={null}
+        activeProjectId="p1"
+        projects={PROJECTS}
+        userEmail="test@example.com"
+      >
         body
       </AppShell>,
     );
@@ -98,12 +163,43 @@ describe("AppShell sidebar", () => {
     expect(screen.getByRole("link", { name: "Drift" })).not.toHaveAttribute("data-active");
   });
 
+  it("highlights Inspect on its own route rather than marking Drift", () => {
+    nav.usePathname.mockReturnValue("/projects/p1/inspect");
+    renderShell();
+
+    expect(screen.getByRole("link", { name: "Inspect" })).toHaveAttribute("data-active");
+    expect(screen.getByRole("link", { name: "Drift" })).not.toHaveAttribute("data-active");
+  });
+
+  it("follows the project in the URL rather than the remembered one", () => {
+    // The shell was told p1 was last visited, but the user is inside p2.
+    nav.usePathname.mockReturnValue("/projects/p2/drift");
+    renderShell();
+
+    const drift = screen.getByRole("link", { name: "Drift" });
+    expect(drift).toHaveAttribute("href", "/projects/p2/drift");
+    expect(drift).toHaveAttribute("data-active");
+  });
+
+  it("keeps the project switcher available on a workspace-level page", () => {
+    // The remembered project still matters here: it is what the switcher shows.
+    nav.usePathname.mockReturnValue("/overview");
+    renderShell();
+
+    expect(screen.getByRole("combobox", { name: /project/i })).toBeInTheDocument();
+  });
+
   it("highlights the General items when on their routes", () => {
     const { rerender } = renderShell();
 
     nav.usePathname.mockReturnValue("/settings");
     rerender(
-      <AppShell workspaceId={null} userEmail="test@example.com">
+      <AppShell
+        workspaceId={null}
+        activeProjectId="p1"
+        projects={PROJECTS}
+        userEmail="test@example.com"
+      >
         body
       </AppShell>,
     );
@@ -111,7 +207,12 @@ describe("AppShell sidebar", () => {
 
     nav.usePathname.mockReturnValue("/docs/api");
     rerender(
-      <AppShell workspaceId={null} userEmail="test@example.com">
+      <AppShell
+        workspaceId={null}
+        activeProjectId="p1"
+        projects={PROJECTS}
+        userEmail="test@example.com"
+      >
         body
       </AppShell>,
     );
@@ -120,7 +221,12 @@ describe("AppShell sidebar", () => {
 
     nav.usePathname.mockReturnValue("/billing");
     rerender(
-      <AppShell workspaceId={null} userEmail="test@example.com">
+      <AppShell
+        workspaceId={null}
+        activeProjectId="p1"
+        projects={PROJECTS}
+        userEmail="test@example.com"
+      >
         body
       </AppShell>,
     );
@@ -146,6 +252,7 @@ describe("AppShell sidebar", () => {
   });
 
   it("shows a desktop hover-preview when the sidebar is collapsed", () => {
+    nav.usePathname.mockReturnValue("/projects/p1/history");
     renderShell();
     const sidebar = document.querySelector('[data-slot="sidebar"]');
     const trigger = screen.getByRole("button", { name: "Toggle Sidebar" });
@@ -161,7 +268,7 @@ describe("AppShell sidebar", () => {
     );
     expect(within(preview).getByRole("link", { name: "History" })).toHaveAttribute(
       "href",
-      "/history",
+      "/projects/p1/history",
     );
     expect(within(preview).getByRole("link", { name: "Settings" })).toHaveAttribute(
       "href",

@@ -28,18 +28,9 @@ function violation(overrides: Partial<FoundationViolationView> = {}): Foundation
   };
 }
 
-function renderCard(
-  violations: FoundationViolationView[],
-  totalCount = violations.length,
-  workspaceId: string | null = "ws1",
-) {
+function renderCard(violations: FoundationViolationView[], totalCount = violations.length) {
   return render(
-    <FoundationAlertsCard
-      projectId="p1"
-      violations={violations}
-      totalCount={totalCount}
-      workspaceId={workspaceId}
-    />,
+    <FoundationAlertsCard projectId="p1" violations={violations} totalCount={totalCount} />,
   );
 }
 
@@ -106,7 +97,7 @@ describe("FoundationAlertsCard", () => {
     expect(alertItems()).toHaveLength(8);
     expect(screen.getByTestId("see-all-violations")).toHaveAttribute(
       "href",
-      "/drift/foundation-violations?ws=ws1&project=p1",
+      "/projects/p1/drift/foundation-violations",
     );
     expect(screen.getByText("Showing 8 of 9 open violations.")).toBeInTheDocument();
   });
@@ -120,14 +111,15 @@ describe("FoundationAlertsCard", () => {
     expect(screen.getByText("Showing 8 of 20 open violations.")).toBeInTheDocument();
   });
 
-  it("omits the workspace parameter from the See all link when there is no workspace", () => {
+  it("keeps the See all link inside the project it was rendered for", () => {
     const violations = Array.from({ length: 8 }, (_, i) => violation({ id: `v${i}` }));
-    renderCard(violations, 9, null);
+    renderCard(violations, 9);
 
-    expect(screen.getByTestId("see-all-violations")).toHaveAttribute(
-      "href",
-      "/drift/foundation-violations?project=p1",
-    );
+    // The project id is in the path, so the link needs no query parameter and
+    // cannot drift into another project or workspace.
+    const href = screen.getByTestId("see-all-violations").getAttribute("href") ?? "";
+    expect(href).toBe("/projects/p1/drift/foundation-violations");
+    expect(href).not.toContain("?");
   });
 
   it("names the first breaching commit separately from the latest commit shown", () => {

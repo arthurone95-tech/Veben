@@ -1,18 +1,18 @@
 import { render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DriftDashboard } from "@/components/drift/drift-dashboard";
 import type { DriftView } from "@/lib/actions/sync";
 
 /**
- * Regression cover for the client-side project switch that showed the previous
- * project's Foundation alerts (and every other project-scoped number) under the
- * newly selected project until a manual refresh.
+ * DriftDashboard renders exactly one project's payload.
+ *
+ * The guard that used to live here - holding back the previous project's numbers
+ * while a switch was in flight - now belongs to ProjectShell, which compares the
+ * pathname's project to the server's. What remains here is that the dashboard
+ * shows the payload it was given and never invents one.
  */
-let urlProject: string | null = "p1";
-
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(urlProject ? { project: urlProject } : {}),
 }));
 
 vi.mock("@/components/inspect/trace-launcher", () => ({ TraceLauncher: () => null }));
@@ -28,11 +28,6 @@ vi.mock("recharts", () => {
     Tooltip: () => null,
   };
 });
-
-const PROJECTS = [
-  { id: "p1", name: "Alpha Project" },
-  { id: "p2", name: "Beta Project" },
-];
 
 function viewFor(project: string, rule: string): DriftView {
   return {
@@ -65,82 +60,49 @@ function viewFor(project: string, rule: string): DriftView {
 }
 
 function renderDashboard(projectId: string | null, drift: DriftView | null) {
-  return render(
-    <DriftDashboard
-      projects={PROJECTS}
-      projectId={projectId}
-      drift={drift}
-      hasWorkspace
-      workspaceId="ws1"
-    />,
-  );
+  return render(<DriftDashboard projectId={projectId} drift={drift} />);
 }
-
-beforeEach(() => {
-  urlProject = "p1";
-});
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("DriftDashboard project switching", () => {
-  it("renders the selected project's own Foundation alerts when the URL matches the payload", () => {
+describe("DriftDashboard payload rendering", () => {
+  it("shows the Foundation alerts of the project it was given", () => {
     renderDashboard("p1", viewFor("p1", "Alpha rule only"));
 
     expect(screen.queryByTestId("drift-loading")).not.toBeInTheDocument();
     expect(screen.getByText("Alpha rule only")).toBeInTheDocument();
   });
 
-  it("never shows the previous project's Foundation alerts while the new payload is in flight", () => {
-    // The URL already points at Beta, but the payload still holds Alpha's data.
-    urlProject = "p2";
-    renderDashboard("p1", viewFor("p1", "Alpha rule only"));
-
-    expect(screen.getByTestId("drift-loading")).toHaveAttribute("aria-busy", "true");
-    expect(screen.queryByText("Alpha rule only")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Alpha rule only is broken."),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows no project-scoped metric from the previous project during a switch", () => {
-    urlProject = "p2";
-    renderDashboard("p1", viewFor("p1", "Alpha rule only"));
-
-    expect(screen.queryByText("40%")).not.toBeInTheDocument();
-    expect(screen.queryByText("Blueprint v3 as reference")).not.toBeInTheDocument();
-  });
-
-  it("keeps the project picker aligned with the URL during a switch", () => {
-    urlProject = "p2";
-    renderDashboard("p1", viewFor("p1", "Alpha rule only"));
-
-    const picker = screen.getByRole("combobox");
-    expect(picker).toHaveTextContent("Beta Project");
-  });
-
-  it("returns to normal rendering when the switch lands and the URL matches again", () => {
-    // Switching back to Alpha: the payload and the URL agree again.
-    urlProject = "p1";
-    renderDashboard("p1", viewFor("p1", "Alpha rule only"));
-
-    expect(screen.queryByTestId("drift-loading")).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox")).toHaveTextContent("Alpha Project");
-    expect(screen.getByText("Alpha rule only")).toBeInTheDocument();
-  });
-
-  it("treats a payload with no drift data as loading without claiming a busy switch", () => {
+  it("shows a loading state rather than an empty Drift when there is no payload", () => {
     renderDashboard("p1", null);
 
-    expect(screen.getByTestId("drift-loading")).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByTestId("drift-loading")).toBeInTheDocument();
   });
 
-  it("does not claim a switch when the URL carries no project parameter", () => {
-    urlProject = null;
-    renderDashboard("p1", viewFor("p1", "Alpha rule only"));
+  it("links to the Blueprint of the project in the URL", () => {
+    // Before a Blueprint is locked there is no score yet, so the page shows the
+    // "lock the Blueprint first" state, which points at this project's Blueprint.
+    renderDashboard("p1", {
+      ...viewFor("p1", "Alpha rule only"),
+      blueprintVersion: null,
+      latestScore: null,
+      latestDeviationId: null,
+    } as DriftView);
 
-    expect(screen.queryByTestId("drift-loading")).not.toBeInTheDocument();
-    expect(screen.getByText("Alpha rule only")).toBeInTheDocument();
+    // Queried by text rather than by role: Button renders its `render={<a/>}`
+    // with role="button", so these navigational anchors are not exposed as links.
+    const anchor = screen.getByText("Open Blueprint").closest("a");
+    expect(anchor?.getAttribute("href")).toBe("/projects/p1/blueprint");
+  });
+
+  it("offers no project-scoped link at all when there is no project", () => {
+    renderDashboard(null, null);
+
+    expect(screen.getByRole("heading", { name: "Select a project" })).toBeInTheDocument();
+    expect(
+      Array.from(document.querySelectorAll("a")).map((a) => a.getAttribute("href")),
+    ).not.toContain("/blueprint");
   });
 });

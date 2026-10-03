@@ -1,14 +1,10 @@
 import { cookies } from "next/headers";
+import {
+  DEFAULT_PROJECT_COOKIE,
+  PERSISTED_PROJECT_COOKIE,
+} from "@/lib/utils/project-cookie";
 
-/** Shared key for the last-selected project (also written client-side by
- *  `usePersistedProject`, read here on server routes so a returning user gets
- *  their project preloaded before first paint instead of a picker flash). */
-export const PERSISTED_PROJECT_COOKIE = "veben-project";
-
-/** Shared key for the "open this project by default" preference (Settings →
- *  Projects). Mirrored to a cookie so server routes can preload it when there
- *  is neither an explicit `project` param nor a last-selected project. */
-export const DEFAULT_PROJECT_COOKIE = "veben-default-project";
+export { DEFAULT_PROJECT_COOKIE, PERSISTED_PROJECT_COOKIE };
 
 export async function readPersistedProjectCookie(): Promise<string | null> {
   const store = await cookies();

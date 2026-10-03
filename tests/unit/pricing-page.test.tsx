@@ -38,8 +38,10 @@ describe("PricingPage", () => {
 
   it("sends an anonymous visitor to signup for the Pro CTA", () => {
     render(<PricingPage {...baseProps} />);
-    const upgrade = screen.getByRole("button", { name: /upgrade to pro/i });
-    expect(upgrade.closest("a")).toHaveAttribute("href", "/signup");
+    // Nothing happens on this page for an anonymous visitor, so the CTA is a
+    // real link rather than a button.
+    const upgrade = screen.getByRole("link", { name: /upgrade to pro/i });
+    expect(upgrade).toHaveAttribute("href", "/signup");
   });
 
   it("offers checkout for a signed-in Free user once Pro is enabled", () => {

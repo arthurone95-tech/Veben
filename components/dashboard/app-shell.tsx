@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
 import { cn } from "cn";
@@ -11,11 +12,12 @@ import {
   ChevronsUpDownIcon,
   FolderIcon,
   HistoryIcon,
+  LayoutDashboardIcon,
   LogOutIcon,
   MoonIcon,
   PlusIcon,
-  SearchIcon,
   ScrollTextIcon,
+  SearchIcon,
   SettingsIcon,
   SparklesIcon,
   SunIcon,
@@ -25,6 +27,8 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { getStoredPreference, resolveTheme, setThemePreference } from "@/components/shared/theme-preference";
+import { buildDashboardNav, GENERAL_NAV, isNavItemActive, type NavItem } from "@/lib/utils/dashboard-nav";
+import { projectIdInPath } from "@/lib/utils/project-paths";
 import {
   Sidebar,
   SidebarContent,
@@ -61,17 +65,34 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { CreateWorkspaceDialog } from "@/components/shared/create-workspace-dialog";
+import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 
-const NAV = [
-  { label: "Projects", href: "/projects", icon: FolderIcon },
-  { label: "Blueprint", href: "/blueprint", icon: ScrollTextIcon },
-  { label: "Drift", href: "/drift", icon: ActivityIcon },
-  { label: "As-Built", href: "/as-built", icon: BoxesIcon },
-  { label: "Connections", href: "/connections", icon: CableIcon },
-  { label: "History", href: "/history", icon: HistoryIcon },
-];
+const SECTION_ICONS: Record<string, typeof ActivityIcon> = {
+  // The project root, listed so there is a way back to it from inside a project.
+  "": LayoutDashboardIcon,
+  blueprint: ScrollTextIcon,
+  drift: ActivityIcon,
+  "as-built": BoxesIcon,
+  inspect: SearchIcon,
+  history: HistoryIcon,
+};
 
-/** True when the current path matches a nav item, including nested sub-pages. */
+const ITEM_ICONS: Record<string, typeof ActivityIcon> = {
+  "/overview": LayoutDashboardIcon,
+  "/projects": FolderIcon,
+  "/connections": CableIcon,
+  "/pricing": SparklesIcon,
+  "/settings": SettingsIcon,
+};
+
+function iconFor(item: NavItem, override?: typeof ActivityIcon) {
+  if (override) return override;
+  // An empty section slug is the project root, so the test is on the section key
+  // being present, not on it being non-empty.
+  return (item.section !== undefined ? SECTION_ICONS[item.section] : undefined) ?? ITEM_ICONS[item.href];
+}
+
+/** Prefix match, for links with no project scoping (Settings, Docs). */
 function isActivePath(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -83,35 +104,62 @@ function docsReturnHref(pathname: string) {
   return `/docs?from=${encodeURIComponent(pathname)}`;
 }
 
+
 function AppNav() {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
+  // Project sections follow the URL. They are absent on workspace-level pages,
+  // where the project rows and the workspace context already say which project
+  // is meant, and listing a remembered project's sections there was noise.
+  const items = buildDashboardNav(projectIdInPath(pathname));
+
+  const groups: { key: NavItem["group"]; label: string }[] = [
+    { key: "workspace", label: "Workspace" },
+    { key: "project", label: "Project" },
+    { key: "connections", label: "Connections" },
+  ];
+
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          {NAV.map((item) => (
-            <SidebarMenuItem key={item.href}>
-              <SidebarMenuButton
-                render={<a href={item.href} />}
-                isActive={isActivePath(pathname, item.href)}
-              >
-                <item.icon />
-                <span>{item.label}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
+    <>
+      {groups.map((group) => {
+        const groupItems = items.filter((item) => item.group === group.key);
+        if (groupItems.length === 0) return null;
+        return (
+          <SidebarGroup key={group.key}>
+            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {groupItems.map((item) => {
+                  const Icon = iconFor(item);
+                  const active = isNavItemActive(pathname, item);
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton render={<Link href={item.href} />} isActive={active}>
+                        {Icon ? <Icon /> : null}
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        );
+      })}
+    </>
   );
 }
 
 /** General actions separated from Workspace navigation (Phase 4). */
 function AppGeneralNav() {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const checkoutActive = pathname === "/pricing" || pathname === "/billing";
   const docsHref = docsReturnHref(pathname);
+  const docsItem: NavItem = { label: "Help / Support", href: docsHref, group: "general" };
+  const items: { item: NavItem; active: boolean }[] = [
+    { item: GENERAL_NAV[0], active: checkoutActive },
+    { item: GENERAL_NAV[1], active: isActivePath(pathname, "/settings") },
+    { item: docsItem, active: isActivePath(pathname, "/docs") },
+  ];
   return (
     <>
       <SidebarSeparator />
@@ -119,33 +167,19 @@ function AppGeneralNav() {
         <SidebarGroupLabel>General</SidebarGroupLabel>
         <SidebarGroupContent>
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<a href="/pricing" />}
-                isActive={checkoutActive}
-              >
-                <SparklesIcon />
-                <span>Upgrade to Pro</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<a href="/settings" />}
-                isActive={pathname === "/settings"}
-              >
-                <SettingsIcon />
-                <span>Settings</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<a href={docsHref} />}
-                isActive={isActivePath(pathname, "/docs")}
-              >
-                <BookOpenIcon />
-                <span>Help / Support</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            {items.map(({ item, active }) => {
+              // The docs href carries a `from` query, so it never matches a
+              // static icon map entry; pass the icon explicitly instead.
+              const Icon = iconFor(item, item.href.startsWith("/docs") ? BookOpenIcon : undefined);
+              return (
+                <SidebarMenuItem key={item.label}>
+                  <SidebarMenuButton render={<Link href={item.href} />} isActive={active}>
+                    {Icon ? <Icon /> : null}
+                    <span>{item.label}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
@@ -254,7 +288,6 @@ function MobileSidebarClose() {
  */
 function DesktopNavPreview() {
   const { isMobile, open } = useSidebar();
-  const pathname = usePathname();
   const [hovering, setHovering] = React.useState(false);
   const hideTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = !isMobile && !open && hovering;
@@ -281,11 +314,19 @@ function DesktopNavPreview() {
     [],
   );
 
+const pathname = usePathname() ?? "";
   const checkoutActive = pathname === "/pricing" || pathname === "/billing";
-  const general = [
-    { label: "Upgrade to Pro", href: "/pricing", icon: SparklesIcon, active: checkoutActive },
-    { label: "Settings", href: "/settings", icon: SettingsIcon, active: pathname === "/settings" },
-    { label: "Help / Support", href: docsReturnHref(pathname), icon: BookOpenIcon, active: isActivePath(pathname, "/docs") },
+  const previewItems: { item: NavItem; active: boolean }[] = [
+    ...buildDashboardNav(projectIdInPath(pathname)).map((item) => ({
+      item,
+      active: isNavItemActive(pathname, item),
+    })),
+    { item: GENERAL_NAV[0], active: checkoutActive },
+    { item: GENERAL_NAV[1], active: isActivePath(pathname, "/settings") },
+    {
+      item: { label: "Help / Support", href: docsReturnHref(pathname), group: "general" },
+      active: isActivePath(pathname, "/docs"),
+    },
   ];
 
   return (
@@ -302,11 +343,14 @@ function DesktopNavPreview() {
           </div>
           <SidebarSeparator className="mx-0" />
           <ul className="flex flex-col gap-0.5 py-1">
-            {NAV.map((item) => {
-              const active = isActivePath(pathname, item.href);
+            {previewItems.map(({ item, active }) => {
+              const Icon = iconFor(
+                item,
+                item.href.startsWith("/docs") ? BookOpenIcon : undefined,
+              );
               return (
                 <li key={item.href}>
-                  <a
+                  <Link
                     href={item.href}
                     className={cn(
                       "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm",
@@ -315,32 +359,12 @@ function DesktopNavPreview() {
                         : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                     )}
                   >
-                    <item.icon />
+                    {Icon ? <Icon /> : null}
                     <span>{item.label}</span>
-                  </a>
+                  </Link>
                 </li>
               );
             })}
-          </ul>
-          <SidebarSeparator className="mx-0" />
-          <p className="px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">General</p>
-          <ul className="flex flex-col gap-0.5 pb-1">
-            {general.map((item) => (
-              <li key={item.href}>
-                <a
-                  href={item.href}
-                  className={cn(
-                    "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                    item.active
-                      ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                      : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  )}
-                >
-                  <item.icon />
-                  <span>{item.label}</span>
-                </a>
-              </li>
-            ))}
           </ul>
           <SidebarSeparator className="mx-0" />
         </div>
@@ -351,19 +375,30 @@ function DesktopNavPreview() {
 
 export function AppShell({
   workspaceId,
+  activeProjectId,
+  projects,
   userEmail,
   children,
 }: {
   workspaceId: string | null;
+  /** Remembered project, so its sections stay reachable from workspace pages. */
+  activeProjectId: string | null;
+  projects: { id: string; name: string }[];
   userEmail: string;
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const searchParams = useSearchParams();
   const wsParam = searchParams.get("ws");
   const [workspaces, setWorkspaces] = React.useState<{ id: string; name: string }[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = React.useState<string | null>(wsParam);
+
+  // On a project-scoped page the URL is the authority; elsewhere fall back to the
+  // remembered project, so the sidebar does not point at Project A while the user
+  // is actually looking at Project B.
+  const pathProjectId = projectIdInPath(pathname);
+  const currentProjectId = pathProjectId ?? activeProjectId;
 
   React.useEffect(() => {
     listWorkspacesAction().then((rows) => {
@@ -425,6 +460,23 @@ export function AppShell({
                   }
                 />
           </div>
+          {/*
+            Project switching lives in one place per page type: the project-scoped
+            layout owns it inside `/projects/[projectId]/**` (where it has that
+            project's own authorized list), and the sidebar owns it on
+            workspace-level pages. Rendering both would show two switchers on the
+            same screen, and the sidebar copy could not know about projects in
+            another workspace.
+          */}
+          {currentProjectId && pathProjectId === null ? (
+            <div className="border-t border-border px-2 pt-2">
+              <ProjectSwitcher
+                projects={projects}
+                projectId={currentProjectId}
+                className="w-full"
+              />
+            </div>
+          ) : null}
         </SidebarHeader>
         <SidebarContent>
           <AppNav />

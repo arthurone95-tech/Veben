@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AuthForm } from "@/components/auth/auth-form";
+import { DEFAULT_LANDING_PATH } from "@/lib/utils/landing-path";
 
 const nav = vi.hoisted(() => ({
   useRouter: vi.fn(),
@@ -9,8 +10,12 @@ const nav = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => nav);
 
+const signInWithPassword = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/supabase/client", () => ({
-  createClient: () => ({ auth: { signInWithPassword: vi.fn(), signInWithOAuth: vi.fn() } }),
+  createClient: () => ({
+    auth: { signInWithPassword, signInWithOAuth: vi.fn() },
+  }),
 }));
 
 describe("AuthForm", () => {
@@ -84,5 +89,22 @@ describe("AuthForm", () => {
     fireEvent.change(input, { target: { value: "a-new-account-pass" } });
     fireEvent.click(screen.getByRole("button", { name: "Show password" }));
     expect(input).toHaveAttribute("type", "text");
+  });
+
+  it("sends a successful sign-in to the shared landing path, not to /projects", async () => {
+    const push = vi.fn();
+    nav.useRouter.mockReturnValue({ push, refresh: vi.fn() });
+    nav.useSearchParams.mockReturnValue(new URLSearchParams(""));
+    signInWithPassword.mockResolvedValue({ error: null });
+
+    render(<AuthForm mode="login" />);
+
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "user@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: /sign in$/i }));
+
+    await vi.waitFor(() => expect(push).toHaveBeenCalled());
+    expect(push).toHaveBeenCalledWith(DEFAULT_LANDING_PATH);
+    expect(push).not.toHaveBeenCalledWith("/projects");
   });
 });

@@ -1,3 +1,4 @@
+import { isValidElement } from "react"
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
@@ -39,16 +40,39 @@ const buttonVariants = cva(
   }
 )
 
+/**
+ * True when `render` targets a real navigation link.
+ *
+ * `href` is the signal rather than the element type, because the target is often
+ * `next/link` rather than a literal `<a>`, and an `<a>` without `href` is not a
+ * link at all.
+ */
+function rendersLink(render: unknown): boolean {
+  return isValidElement(render) && (render.props as { href?: unknown }).href !== undefined
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
+  render,
+  role,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  // Base UI stamps `role="button"` on anything it renders as a non-native
+  // button. For a real anchor that erases link semantics: assistive technology
+  // stops announcing it as a link and it drops out of the page's list of links,
+  // which is exactly backwards for something that only navigates. Base UI
+  // already detects an anchor to skip its click handling, so the role is the
+  // only part that needs dropping.
+  const linkRole = rendersLink(render) ? undefined : role
+
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      render={render}
+      role={linkRole}
       {...props}
     />
   )

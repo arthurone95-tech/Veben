@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { StatusBanner } from "@/components/shared/status-banner";
+import { projectHref } from "@/lib/utils/project-paths";
 
 const STAGING_PREFIX = "veben:bprevision:";
 
@@ -72,7 +73,7 @@ export function SuggestRevision({ projectId }: { projectId: string }) {
       setUnavailable(true);
       return;
     }
-    router.push(`/blueprint?project=${encodeURIComponent(projectId)}`);
+    router.push(projectHref(projectId, "blueprint"));
   }
 
   return (

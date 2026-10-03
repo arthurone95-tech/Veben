@@ -19,23 +19,23 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/shared/empty-state";
-import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
 import { TraceTimeline } from "@/components/inspect/trace-timeline";
 
 export function InspectPage({
-  projects,
-  projectId,
   data,
-  workspaceId,
+  emptyReason = "missing",
+  emptyAction,
 }: {
-  projects: { id: string; name: string }[];
-  projectId: string | null;
   data: InspectionPageView | null;
-  workspaceId: string | null;
+  /**
+   * Why there is nothing to show. `missing` means an inspection was asked for by
+   * id and could not be found; `no-inspections` means the project has none yet.
+   * They read very differently to the user and must not share one message.
+   */
+  emptyReason?: "no-inspections" | "missing";
+  emptyAction?: React.ReactNode;
 }) {
   const router = useRouter();
-  const driftUrl = `/drift?${workspaceId ? `ws=${encodeURIComponent(workspaceId)}&` : ""}project=${projectId ?? ""}`;
   const [evidence, setEvidence] = React.useState("");
   const [evidenceOpen, setEvidenceOpen] = React.useState(false);
   const [resolveOpen, setResolveOpen] = React.useState(false);
@@ -102,18 +102,22 @@ export function InspectPage({
 
   return (
     <div>
-      <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
-        <PageBreadcrumb items={[{ label: "Drift", href: driftUrl }, { label: "Inspect" }]} />
-        <ProjectPicker projects={projects} value={projectId} basePath="/drift" />
-      </div>
-
       <div className="mt-4 md:mt-5">
         {!data ? (
-          <EmptyState
-            icon={<SearchCheckIcon className="size-6" />}
-            title="Inspection not found"
-            description="The inspection you opened could not be found for this project."
-          />
+          emptyReason === "no-inspections" ? (
+            <EmptyState
+              icon={<SearchCheckIcon className="size-6" />}
+              title="No inspections yet"
+              description="An inspection traces a deviation back through intent, reason, code, deployment and runtime error. Run one from Drift or History to see it here."
+              action={emptyAction}
+            />
+          ) : (
+            <EmptyState
+              icon={<SearchCheckIcon className="size-6" />}
+              title="Inspection not found"
+              description="The inspection you opened could not be found for this project."
+            />
+          )
         ) : (
           <div className="space-y-6">
             <h1 className="font-sans text-lg font-semibold tracking-tight">Inspect</h1>

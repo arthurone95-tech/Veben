@@ -5,6 +5,7 @@ import { Maximize2Icon } from "lucide-react";
 import type { BlueprintRevision } from "@/lib/actions/blueprint";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
   Table,
   TableBody,
@@ -32,9 +33,7 @@ export function RevisionLogCard({
   const router = useRouter();
 
   function openDiff(revisionId: string) {
-    router.push(
-      `/blueprint/diff?project=${encodeURIComponent(projectId)}&revision=${encodeURIComponent(revisionId)}`,
-    );
+    router.push(`${projectHref(projectId, "blueprint/diff")}?revision=${encodeURIComponent(revisionId)}`);
   }
 
   return (

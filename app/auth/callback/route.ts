@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { DEFAULT_LANDING_PATH } from "@/lib/utils/landing-path";
 
-const DEFAULT_TARGET = "/projects";
+const DEFAULT_TARGET = DEFAULT_LANDING_PATH;
 
 /** Supabase OAuth PKCE callback (docs/08 §1). */
 export async function GET(request: Request) {

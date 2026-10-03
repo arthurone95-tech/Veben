@@ -351,7 +351,7 @@ describe("scanFoundationSafely", () => {
       expect.objectContaining({
         to: "owner@example.com",
         title: "Foundation rule violated",
-        actionUrl: "https://veben.app/drift?project=p1",
+        actionUrl: "https://veben.app/projects/p1/drift/foundation-violations",
         summary: expect.stringContaining("1 new Foundation violation"),
       }),
     );
