@@ -73,7 +73,7 @@ vi.mock("@/lib/ai/foundation", async (importOriginal) => {
     resolveFoundationNvidiaConfig: vi.fn(() => ({
       provider: "nvidia",
       baseUrl: "https://integrate.api.nvidia.com/v1",
-      model: "meta/llama-3.3-70b-instruct",
+      model: "nvidia/nemotron-3-super-120b-a12b",
       apiKey: "test-key",
     })),
     isFoundationNvidiaConfigured: vi.fn(() => true),
@@ -83,7 +83,7 @@ vi.mock("@/lib/ai/foundation", async (importOriginal) => {
 
 import { sendSystemAlertEmail } from "@/lib/email/templates";
 import { getUserEmailById } from "@/lib/supabase/admin";
-import { requestFoundationVerdict } from "@/lib/ai/foundation";
+import { requestFoundationVerdict, FoundationUnavailableError } from "@/lib/ai/foundation";
 
 const SECRET_RULE = {
   id: "r1",
@@ -351,7 +351,7 @@ describe("scanFoundationSafely", () => {
       expect.objectContaining({
         to: "owner@example.com",
         title: "Foundation rule violated",
-        actionUrl: "https://veben.app/drift?project=p1",
+        actionUrl: "https://veben.app/projects/p1/drift/foundation-violations",
         summary: expect.stringContaining("1 new Foundation violation"),
       }),
     );
@@ -385,6 +385,15 @@ describe("scanFoundationSafely", () => {
 
   it("persists nothing for an insufficient verdict", async () => {
     selectQueue.push([SEMANTIC_RULE]); // foundations only
+    // Stated rather than left to an unconfigured mock. These two tests used to
+    // pass because the mocked model returned nothing at all and a blanket catch
+    // turned that into the deterministic answer - so they asserted the right
+    // outcome for the wrong reason, and could not tell a considered "no opinion"
+    // from a model that was never actually asked.
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "insufficient",
+      summary: "The commits say nothing about connectivity.",
+    });
     const result = await scanFoundationSafely("p1", COMMITS);
     expect(result).toEqual({ ok: true, violations: 0 });
     expect(dbMock.insert).not.toHaveBeenCalled();
@@ -426,6 +435,10 @@ describe("scanFoundationSafely", () => {
 
   it("persists nothing for an insufficient verdict even when a diff is present", async () => {
     selectQueue.push([SEMANTIC_RULE]); // foundations only
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "insufficient",
+      summary: "The diff shows a cache, not an offline capability.",
+    });
     const result = await scanFoundationSafely("p1", [
       {
         sha: "b2c3d4",
@@ -1185,5 +1198,91 @@ describe("scanFoundationSafely and the model's verdict", () => {
     // silent clean either.
     expect(result).toEqual({ ok: true, violations: 0 });
     expect(dbMock.insert).not.toHaveBeenCalled();
+  });
+
+  it("accepts the abbreviated sha the prompt shows the model", async () => {
+    // The regression this pins. The prompt abbreviates every sha to seven
+    // characters; the engine used to demand an exact full-sha match, so a model
+    // that copied the identifier it was given was rejected every time and the
+    // commit anchor silently fell back to file attribution. The fixture below
+    // uses real 40-character shas on purpose - at the six characters every other
+    // fixture in this file used, abbreviating is a no-op and the bug is invisible.
+    const real = [
+      {
+        sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+        message: "feat: call the payments API from the browser bundle",
+        changedFiles: ["src/checkout/pay.ts"],
+      },
+    ];
+
+    selectQueue.push([SEMANTIC_RULE]); // foundations
+    selectQueue.push([]); // open violation check -> none
+    selectQueue.push([]); // cycle lookup
+    selectQueue.push([{ id: "v1" }]); // insert -> new
+    selectQueue.push([{ workspaceId: "ws1", name: "Veben" }]);
+    selectQueue.push([{ ownerId: "u1" }]);
+
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "violated",
+      summary: "Payment processing runs in the client bundle.",
+      // Exactly what the model can see in the prompt.
+      commitSha: "a1b2c3d",
+    });
+
+    await scanFoundationSafely("p1", real);
+
+    const inserted = dbMock.insert.mock.results[0].value.values.mock.calls[0][0];
+    expect(inserted.method).toBe("ai");
+    // Resolved back to the full sha rather than stored as an abbreviation that
+    // matches nothing in the repository.
+    expect(inserted.commitSha).toBe("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678");
+  });
+
+  it("logs a provider failure with a code instead of swallowing it", async () => {
+    // Every provider fault produces the same verdict - a plain `insufficient`.
+    // Without this line an unreachable provider is indistinguishable from a model
+    // that read the evidence and had no opinion, and Layer 2 can be dead for
+    // weeks while every rule honestly reports "not enough signal".
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockRejectedValueOnce(
+      new FoundationUnavailableError("nvidia_rate_limited"),
+    );
+
+    try {
+      const result = await scanFoundationSafely("p1", COMMITS);
+      // The verdict is unchanged: a model fault never becomes a violation.
+      expect(result).toEqual({ ok: true, violations: 0 });
+      expect(dbMock.insert).not.toHaveBeenCalled();
+
+      const line = warn.mock.calls.map(([tag, body]) => `${tag} ${String(body)}`).join("\n");
+      expect(line).toContain("[foundation:ai]");
+      expect(line).toContain("provider_unavailable");
+      expect(line).toContain("nvidia_rate_limited");
+      // Identifiers and codes only. A rule's text and the repository's paths are
+      // not in this line.
+      expect(line).not.toContain(SEMANTIC_RULE.rule);
+      expect(line).not.toContain("docs/report.docx");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("logs a considered opinion as an answer rather than a fault", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    selectQueue.push([SEMANTIC_RULE]);
+    vi.mocked(requestFoundationVerdict).mockResolvedValueOnce({
+      verdict: "insufficient",
+      summary: "The commits say nothing about connectivity.",
+    });
+
+    try {
+      await scanFoundationSafely("p1", COMMITS);
+      const line = warn.mock.calls.map(([tag, body]) => `${tag} ${String(body)}`).join("\n");
+      expect(line).toContain("model_insufficient");
+      expect(line).not.toContain("provider_unavailable");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import Link from "next/link";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InspectPage } from "@/components/inspect/inspect-page";
 import type { InspectionPageView } from "@/lib/actions/inspect";
@@ -59,7 +60,7 @@ describe("InspectPage", () => {
 
   it("passes the inspection id and trim reason when resolving, then shows the resolution box", async () => {
     render(
-      <InspectPage projects={[]} projectId="p1" data={makeView()} workspaceId="ws-1" />,
+      <InspectPage data={makeView()} />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: /resolve inspection/i }));
@@ -75,7 +76,7 @@ describe("InspectPage", () => {
 
   it("renders the commit hero and causal trace nodes", () => {
     render(
-      <InspectPage projects={[]} projectId="p1" data={makeView()} workspaceId="ws-1" />,
+      <InspectPage data={makeView()} />,
     );
 
     expect(screen.getByText(/Fix nav layout to match blueprint/i)).toBeInTheDocument();
@@ -84,8 +85,35 @@ describe("InspectPage", () => {
     expect(screen.queryByText(/Resolution/i)).not.toBeInTheDocument();
   });
 
-  it("shows the empty state when no inspection data exists", () => {
-    render(<InspectPage projects={[]} projectId="p1" data={null} workspaceId="ws-1" />);
+  it("distinguishes a project with no inspections from a bad inspection id", () => {
+    // Reaching Inspect from the sidebar has no id in the URL. That is a normal
+    // arrival, not a missing record, and the two must not read the same.
+    const { unmount } = render(<InspectPage data={null} emptyReason="no-inspections" />);
+    expect(screen.getByText(/No inspections yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Inspection not found/i)).not.toBeInTheDocument();
+    unmount();
+
+    render(<InspectPage data={null} emptyReason="missing" />);
     expect(screen.getByText(/Inspection not found/i)).toBeInTheDocument();
+  });
+
+  it("shows the empty state when no inspection data exists", () => {
+    render(<InspectPage data={null} />);
+    expect(screen.getByText(/Inspection not found/i)).toBeInTheDocument();
+  });
+
+  it("renders the supplied empty-state action when a project has no inspections", () => {
+    render(
+      <InspectPage
+        data={null}
+        emptyReason="no-inspections"
+        emptyAction={
+          <Link href="/projects/p1/drift" className="text-sm underline">
+            Go to Drift
+          </Link>
+        }
+      />,
+    );
+    expect(screen.getByRole("link", { name: /go to drift/i })).toBeInTheDocument();
   });
 });

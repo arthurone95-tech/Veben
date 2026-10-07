@@ -77,7 +77,10 @@ describe("suggestRevisionAction (NVIDIA, gated)", () => {
     await suggestRevisionAction({ projectId: "p1" });
     const call = requestRevisionSuggestion.mock.calls[0][0] as Record<string, string>;
     expect(call.baseUrl).toBe("https://integrate.api.nvidia.com/v1");
-    expect(call.model).toBe("moonshotai/kimi-k3");
+    // Pinned deliberately: the default has to be a model that answers inside the
+    // 12s provider ceiling, and this assertion is what notices if it drifts back
+    // to one that does not (docs/14).
+    expect(call.model).toBe("nvidia/nemotron-3-super-120b-a12b");
   });
 
   it("maps provider failure to the friendly unavailable state without leaking details", async () => {

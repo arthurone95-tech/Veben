@@ -4,19 +4,14 @@ import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { commits as commitsTable, connectorCredentials, deviations, foundations, foundationViolations, snapshots } from "@/lib/db/schema";
-import { scanFoundationSafely, type FoundationScanResult } from "@/lib/engine/foundation";
+import type { FoundationScanResult } from "@/lib/engine/foundation";
 import type { FoundationMethod, FoundationVerdict } from "@/lib/engine/foundation-evaluators";
 import { requireUserId } from "./auth";
 import { getProjectWithAccess } from "@/lib/db/access";
-import { upsertCommits } from "@/lib/db/upserts";
 import { getLatestBlueprint } from "@/lib/db/blueprint-utils";
-import { githubConnector, fetchGitHubCommitDetail } from "@/lib/connectors/github";
-import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
-import { decryptSecret } from "@/lib/connectors/credentials";
-import { friendlyProviderMessage } from "@/lib/connectors/errors";
+import { captureProjectSnapshot } from "@/lib/engine/capture";
 import { deviationBand, type DeviationBand } from "@/lib/utils/deviation-band";
-import { computeDeviation, deviationForMessages } from "@/lib/engine/deviation-v2";
-import { buildFoundationEvidence, FOUNDATION_COMMIT_WINDOW } from "@/lib/engine/foundation-evidence";
+import { deviationForMessages } from "@/lib/engine/deviation-v2";
 import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 
@@ -100,9 +95,14 @@ type SyncErrorCode =
   | "github_error";
 
 /**
- * Manual GitHub sync (docs/07 POST /api/connectors/github/sync):
- * fetch commits + pulls, create an As-Built snapshot, compute and store a
- * Deviation against the current Blueprint.
+ * Manual GitHub sync (docs/07 POST /api/connectors/github/sync).
+ *
+ * Sync is the Deviation-first entry point: it keeps the locked-Blueprint guard
+ * that Capture Now does not require. The capture itself is delegated to the one
+ * canonical production engine (`captureProjectSnapshot`), so GitHub fetching,
+ * commit evidence, commit persistence, snapshot creation, Deviation
+ * calculation, and the Foundation scan all live in a single implementation
+ * shared with As-Built, cron, and webhooks.
  */
 export async function syncProjectAction(
   projectId: string,
@@ -117,85 +117,39 @@ export async function syncProjectAction(
   const blueprint = await getLatestBlueprint(projectId);
   if (!blueprint) return { ok: false, code: "no_blueprint", error: "Lock your Blueprint first." };
 
-  const repoUrl = access.project.repoUrl;
-  if (!repoUrl) return { ok: false, code: "no_repo", error: "This project has no repository URL." };
-  const repo = GitHubRepoUrlSchema.safeParse(repoUrl);
-  if (!repo.success) return { ok: false, code: "no_repo", error: "Repository URL is not a GitHub URL." };
-
-  const creds = await db
-    .select()
-    .from(connectorCredentials)
-    .where(eq(connectorCredentials.workspaceId, access.workspaceId))
-    .limit(1);
-  if (!creds[0]) return { ok: false, code: "not_connected", error: "Connect GitHub first." };
-
-  let token: string;
-  try {
-    token = await decryptSecret(creds[0].accessToken);
-  } catch {
-    return { ok: false, code: "no_key", error: "Credentials encryption key is not configured." };
+  const result = await captureProjectSnapshot(projectId);
+  if (!result.ok) {
+    return { ok: false, code: syncErrorCode(result.code), error: result.error ?? "Capture failed." };
   }
 
-  let raw;
-  try {
-    raw = await githubConnector.fetchData({ repo: repo.data, accessToken: token, perPage: FOUNDATION_COMMIT_WINDOW });
-  } catch (err) {
-    return { ok: false, code: "github_error", error: friendlyProviderMessage(err, { provider: "github" }) };
+  // Sync is a Deviation run, so a capture that could not produce a score (for
+  // example, no commit messages to compare) is reported as no_data rather than
+  // as a successful sync.
+  if (result.deviation === null || result.deviation === undefined || !result.band) {
+    return { ok: false, code: "no_data", error: "No commit messages to compare." };
   }
-  const normalized = githubConnector.normalize(raw);
-  const commits = normalized.commits ?? [];
 
-  // One shared evidence build (docs/20 Group A step 2). The deterministic
-  // Foundation evaluators reason about the changed-file paths, the bounded
-  // per-file diff excerpts (docs/14 #66), and GitHub's per-file status, so a
-  // deletion can no longer be read as an addition. Detail failures are tolerated
-  // like any other enrichment: those commits are reported as unexamined
-  // (insufficient) rather than as satisfied.
-  const evidence = await buildFoundationEvidence(commits, (sha) =>
-    fetchGitHubCommitDetail(token, repo.data, sha),
-  );
-  const commitsWithFiles = commits.map((c) => {
-    const files = evidence.changedFilesBySha.get(c.sha);
-    return files ? { ...c, changed_files: files } : c;
-  });
-
-  // Persist normalized commits so As-Built's Recent Commits shows them
-  // immediately (previously they only lived inside the snapshot metadata).
-  await upsertCommits(projectId, commitsWithFiles);
-
-  const { score, method } = await computeDeviation(blueprint.content, commitsWithFiles.map((c) => c.message));
-  if (score === null) return { ok: false, code: "no_data", error: "No commit messages to compare." };
-
-  const latestCommit = commits[0];
-  const [snapshot] = await db
-    .insert(snapshots)
-    .values({
-      projectId,
-      commitSha: latestCommit?.sha ?? "",
-      metadata: { commits, pulls: [] },
-    })
-    .returning();
-
-  const band = deviationBand(score, method);
-  await db.insert(deviations).values({
-    snapshotId: snapshot.id,
-    score,
-    thresholdExceeded: band === "major",
-    method,
-  });
-
-  // The resolution pass is handed the credentials this capture already
-  // decrypted rather than looking them up again. Whether it runs at all is the
-  // pass's own mode gate, so passing these is not a decision to resolve - it
-  // only means the scan can offer the pass what it needs (docs/20 step 12).
-  const foundation = await scanFoundationSafely(projectId, evidence.scannableCommits, snapshot.id, {
-    repo: repo.data,
-    accessToken: token,
-  });
-
-  await trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: commits.length }, userId);
+  await trackEvent(APP_EVENTS.GITHUB_SYNC, { commits: result.commits ?? 0 }, userId);
   revalidatePath("/drift");
-  return { ok: true, deviation: score, band, commits: commits.length, foundation };
+  return {
+    ok: true,
+    deviation: result.deviation,
+    band: result.band,
+    commits: result.commits ?? 0,
+    foundation: result.foundation ?? { ok: true, violations: 0 },
+  };
+}
+
+/** Map the canonical engine's failure code onto the Drift action's vocabulary. */
+function syncErrorCode(code: string | undefined): SyncErrorCode {
+  switch (code) {
+    case "no_repo":
+    case "not_connected":
+    case "no_key":
+      return code;
+    default:
+      return "github_error";
+  }
 }
 
 interface LatestDeviationRow {
@@ -246,7 +200,7 @@ export async function getDriftAction(projectId: string): Promise<DriftView> {
     })
     .from(deviations)
     .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
-    .where(eq(snapshots.projectId, projectId))
+    .where(and(eq(snapshots.projectId, projectId), eq(snapshots.source, "production")))
     .orderBy(desc(snapshots.capturedAt))
     .limit(60);
 

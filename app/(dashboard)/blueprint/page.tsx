@@ -1,34 +1,10 @@
-import { redirect } from "next/navigation";
-import { listWorkspacesAction } from "@/lib/actions/workspaces";
-import { listProjectsAction } from "@/lib/actions/projects";
-import { getBlueprintAction } from "@/lib/actions/blueprint";
-import { resolveProjectId } from "@/lib/utils/persisted-project";
-import { BlueprintPage } from "@/components/blueprint/blueprint-page";
+import { redirectLegacySection, type LegacySearchParams } from "@/lib/utils/legacy-redirect";
 
-export default async function BlueprintRoute({
+/** Section-first Blueprint routes predate project-scoped URLs. */
+export default async function LegacyBlueprintRedirect({
   searchParams,
 }: {
-  searchParams: Promise<{ ws?: string; project?: string }>;
+  searchParams: Promise<LegacySearchParams>;
 }) {
-  const { ws, project } = await searchParams;
-  const workspaces = await listWorkspacesAction();
-  const workspaceId =
-    ws && workspaces.some((w) => w.id === ws) ? ws : (workspaces[0]?.id ?? null);
-  if (workspaces.length > 0 && !workspaceId) redirect("/blueprint");
-
-  const projects = workspaceId ? await listProjectsAction(workspaceId) : [];
-  const projectId = await resolveProjectId(project, projects);
-
-  const data = projectId ? await getBlueprintAction(projectId) : null;
-
-  return (
-    <BlueprintPage
-      projects={projects.map((p) => ({ id: p.id, name: p.name }))}
-      projectId={projectId}
-      blueprint={data?.blueprint ?? null}
-      revisions={data?.revisions ?? []}
-      hasWorkspace={workspaceId !== null}
-      workspaceId={workspaceId}
-    />
-  );
+  await redirectLegacySection("/blueprint", await searchParams);
 }

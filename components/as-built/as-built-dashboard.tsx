@@ -1,37 +1,39 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   BoxesIcon,
-  GitCommitIcon,
   RocketIcon,
   BugIcon,
   RefreshCwIcon,
   Loader2Icon,
-  ScanSearchIcon,
   Maximize2Icon,
 } from "lucide-react";
 import {
   captureAsBuiltAction,
+  listProjectBranchesAction,
   type AsBuiltView,
-  type InspectionRow,
 } from "@/lib/actions/inspect";
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
-import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
-  CommitListItem,
   DeploymentListItem,
-  InspectionListItem,
   RuntimeErrorListItem,
   SnapshotListItem,
 } from "@/components/as-built/as-built-rows";
@@ -40,60 +42,123 @@ import {
 export const AS_BUILT_LIMITS = {
   snapshots: 8,
   runtimeErrors: 5,
-  inspections: 6,
   deployments: 6,
-  commits: 10,
 } as const;
 
 export function AsBuiltDashboard({
-  projects,
   projectId,
   asBuilt,
-  inspections,
-  hasWorkspace,
-  workspaceId,
 }: {
-  projects: { id: string; name: string }[];
   projectId: string | null;
   asBuilt: AsBuiltView | null;
-  inspections: InspectionRow[];
-  hasWorkspace: boolean;
-  workspaceId: string | null;
 }) {
   const router = useRouter();
-  usePersistedProject({ projects, projectId, basePath: "/as-built" });
+  const pathname = usePathname() ?? "";
   const [capturing, setCapturing] = React.useState(false);
   const [banner, setBanner] = React.useState<{ tone: "success" | "error"; text: string } | null>(null);
+  // The capture source is an explicit, request-scoped choice (docs/14 #105).
+  // Production is canonical; Ref Capture analyses exactly one selected branch
+  // and never becomes the project's production state.
+  const [sourceMode, setSourceMode] = React.useState<"production" | "inspection">(
+    asBuilt?.source === "inspection" ? "inspection" : "production",
+  );
+  const [selectedRef, setSelectedRef] = React.useState(asBuilt?.inspectionRef ?? "");
+  // Ref Capture options are the connected repository's actual branches, loaded
+  // on demand from a server action (credentials never reach the browser).
+  const [branches, setBranches] = React.useState<string[]>([]);
+  const [branchesStatus, setBranchesStatus] = React.useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [branchesError, setBranchesError] = React.useState<string | null>(null);
+  // Which project the loaded branch list belongs to; null until a load completes.
+  const [branchesProject, setBranchesProject] = React.useState<string | null>(null);
 
-  const expandHref = (section: string) => {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set("ws", workspaceId);
-    if (projectId) params.set("project", projectId);
-    return `/as-built/${section}?${params.toString()}`;
-  };
+  // Keep the selector in step with the source the server actually rendered
+  // (after a capture navigates, or when the user switches project).
+  React.useEffect(() => {
+    setSourceMode(asBuilt?.source === "inspection" ? "inspection" : "production");
+    setSelectedRef(asBuilt?.inspectionRef ?? "");
+  }, [asBuilt?.source, asBuilt?.inspectionRef]);
 
-  // Carries `ws` as well as `project`. A project id alone lets the target route
-  // fall back to the persisted workspace, which can be a different one, so the
-  // link would land on another project's Foundation alerts.
-  const driftHref = (() => {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set("ws", workspaceId);
-    if (projectId) params.set("project", projectId);
-    return `/drift?${params.toString()}`;
-  })();
+  // Branch options belong to one project; a project switch starts a fresh load.
+  React.useEffect(() => {
+    setBranches([]);
+    setBranchesStatus("idle");
+    setBranchesError(null);
+    setBranchesProject(null);
+  }, [projectId]);
+
+  React.useEffect(() => {
+    if (sourceMode !== "inspection" || !projectId || branchesProject === projectId) return;
+    let cancelled = false;
+    setBranchesStatus("loading");
+    setBranchesError(null);
+    listProjectBranchesAction(projectId)
+      .then((result) => {
+        if (cancelled) return;
+        if (result.ok) {
+          setBranches(result.branches);
+          setBranchesStatus("ready");
+        } else {
+          setBranchesError(result.error);
+          setBranchesStatus("error");
+        }
+        setBranchesProject(projectId);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setBranchesError("The branch list could not be read.");
+        setBranchesStatus("error");
+        setBranchesProject(projectId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceMode, projectId, branchesProject]);
+
+  // The already-captured ref may not be in the repository's branch list (for
+  // example a tag or a ref captured earlier), so it is kept selectable.
+  const refOptions =
+    selectedRef && !branches.includes(selectedRef) ? [selectedRef, ...branches] : branches;
+
+  // The project is in the URL, so every sub-section link carries it structurally
+  // rather than through a query parameter that could drift out of step.
+  const expandHref = (section: string) => projectHref(projectId ?? "", `as-built/${section}`);
+  const driftHref = projectId ? projectHref(projectId, "drift") : "/projects";
 
   async function handleCapture() {
     if (!projectId) return;
+    const ref = sourceMode === "inspection" ? selectedRef.trim() : "";
+    if (sourceMode === "inspection" && !ref) {
+      setBanner({ tone: "error", text: "Select a branch or ref before capturing." });
+      return;
+    }
     setCapturing(true);
     setBanner(null);
-    const result = await captureAsBuiltAction(projectId);
+    const result = await captureAsBuiltAction(projectId, { inspectionRef: ref || null });
     if (result.ok) {
       const deviationText = result.band ? ` Deviation ${Math.round((result.deviation ?? 0) * 100)}% (${result.band}).` : "";
       const partialText =
         result.partial && result.unavailable?.length
           ? ` Partial capture — ${result.unavailable.join(" and ")} unavailable.`
           : "";
-      setBanner({ tone: "success", text: `Captured As-Built (${result.commits ?? 0} commits).${deviationText}${partialText}` });
+      const sourceText = result.source === "inspection" ? `Ref capture from ${result.inspectionRef}. ` : "";
+      const breachCount = result.foundation?.violations ?? 0;
+      const breachText =
+        result.foundation?.ok === false
+          ? " Foundation scan did not complete."
+          : breachCount > 0
+            ? ` ${breachCount} Foundation breach${breachCount === 1 ? "" : "es"} on this ref.`
+            : "";
+      setBanner({
+        tone: "success",
+        text: `${sourceText}Captured As-Built (${result.commits ?? 0} commits).${deviationText}${breachText}${partialText}`,
+      });
+      // Reflect the captured source in the URL so the panel renders the matching
+      // view (production vs the ref that was just captured). The project is in
+      // the path, so only the ref selection travels as a query parameter.
+      const params = new URLSearchParams();
+      if (result.source === "inspection" && result.inspectionRef) params.set("inspectionRef", result.inspectionRef);
+      const query = params.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname);
       router.refresh();
     } else {
       setBanner({ tone: "error", text: result.error ?? "Capture failed." });
@@ -101,20 +166,10 @@ export function AsBuiltDashboard({
     setCapturing(false);
   }
 
-  if (!hasWorkspace) {
-    return (
-      <EmptyState
-        icon={<BoxesIcon className="size-6" />}
-        title="No workspace yet"
-        description="Create a workspace and a project to start tracking the As-Built state."
-      />
-    );
-  }
   if (!projectId) {
     return (
       <div className="space-y-6">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">As-Built</h1>
-        <ProjectPicker projects={projects} value={null} basePath="/as-built" />
         <EmptyState
           icon={<BoxesIcon className="size-6" />}
           title="Select a project"
@@ -144,30 +199,107 @@ export function AsBuiltDashboard({
             {capturing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
             {capturing ? "Capturing…" : "Capture now"}
           </Button>
-          <ProjectPicker projects={projects} value={projectId} basePath="/as-built" />
         </div>
       </div>
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Capture source</span>
+        <div className="flex overflow-hidden rounded-md border border-border" role="group" aria-label="Capture source">
+          <button
+            type="button"
+            onClick={() => setSourceMode("production")}
+            aria-pressed={sourceMode === "production"}
+            className={`px-2.5 py-1 text-xs font-medium transition-colors ${
+              sourceMode === "production"
+                ? "bg-foreground text-background"
+                : "bg-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Production / Default
+          </button>
+          <button
+            type="button"
+            onClick={() => setSourceMode("inspection")}
+            aria-pressed={sourceMode === "inspection"}
+            className={`border-l border-border px-2.5 py-1 text-xs font-medium transition-colors ${
+              sourceMode === "inspection"
+                ? "bg-foreground text-background"
+                : "bg-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Ref Capture
+          </button>
+        </div>
+        {sourceMode === "inspection" ? (
+          <>
+            <Select value={selectedRef} onValueChange={(v) => setSelectedRef(v ?? "")}>
+              <SelectTrigger
+                className="w-56"
+                aria-label="Select a branch or ref"
+                disabled={branchesStatus === "loading"}
+              >
+                <SelectValue placeholder={branchesStatus === "loading" ? "Loading branches…" : "Select a branch"} />
+              </SelectTrigger>
+              <SelectContent>
+                {refOptions.length === 0 ? (
+                  <SelectItem value="__none" disabled>
+                    No branches available
+                  </SelectItem>
+                ) : (
+                  refOptions.map((name) => (
+                    <SelectItem key={name} value={name}>
+                      {name}
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+            {branchesStatus === "error" ? (
+              <span className="text-xs text-destructive">{branchesError}</span>
+            ) : (
+              <span className="text-xs text-muted-foreground">Request-scoped analysis — never changes production.</span>
+            )}
+          </>
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Canonical production state. Capture uses the repository default branch.
+          </span>
+        )}
+      </div>
+
       {asBuilt.foundationBreaches > 0 ? (
         <StatusBanner tone="error">
-          {asBuilt.foundationBreaches} open Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} —{" "}
-          <a href={driftHref} className="font-medium underline underline-offset-2">
-            see Drift
-          </a>
-          .
+          {asBuilt.source === "inspection" ? (
+            <>
+              {asBuilt.foundationBreaches} Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} on this
+              ref. Ref capture results are request-scoped and do not affect production Foundation.
+            </>
+          ) : (
+            <>
+              {asBuilt.foundationBreaches} open Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} —{" "}
+              <a href={driftHref} className="font-medium underline underline-offset-2">
+                see Drift
+              </a>
+              .
+            </>
+          )}
         </StatusBanner>
       ) : null}
 
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <div>
-            <CardTitle className="text-lg font-medium">Live production</CardTitle>
+            <CardTitle className="text-lg font-medium">
+              {asBuilt.source === "inspection" ? `Ref capture · ${asBuilt.inspectionRef}` : "Live production"}
+            </CardTitle>
             <CardDescription>
               {capture
                 ? `Captured ${new Date(capture.at).toLocaleString()} · ${relativeTime(capture.at)}`
-                : "No capture yet"}
+                : asBuilt.source === "inspection"
+                  ? "No capture yet for this ref"
+                  : "No capture yet"}
             </CardDescription>
           </div>
           {capture ? (
@@ -303,48 +435,7 @@ export function AsBuiltDashboard({
         </Card>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-lg font-medium">Inspections</CardTitle>
-            <ScanSearchIcon className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="mb-3">
-              <TraceLauncher projectId={projectId} deviationId={capture?.deviationId ?? null} variant="default" className="w-full justify-center">
-                Run Inspect on latest deviation
-              </TraceLauncher>
-            </div>
-            {inspections.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No inspections yet. Run Inspect when drift crosses the major threshold to trace the causal chain.
-              </p>
-            ) : (
-              <div>
-                <ul className="divide-y divide-border">
-                  {inspections.slice(0, AS_BUILT_LIMITS.inspections).map((row) => (
-                    <InspectionListItem key={row.id} row={row} projectId={projectId} />
-                  ))}
-                </ul>
-                <div className="mt-1 flex justify-end">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    nativeButton={false}
-                    render={<a href={expandHref("inspections")} />}
-                    className="px-2"
-                    aria-label="View all inspections"
-                    title="View all inspections"
-                  >
-                    <Maximize2Icon className="size-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
+      <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0">
             <CardTitle className="text-lg font-medium">Deployments</CardTitle>
             <RocketIcon className="size-4 text-muted-foreground" />
@@ -381,43 +472,5 @@ export function AsBuiltDashboard({
           </CardContent>
         </Card>
       </div>
-
-      <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-lg font-medium">Recent Commits</CardTitle>
-          <GitCommitIcon className="size-4 text-muted-foreground" />
-        </CardHeader>
-        <CardContent>
-          {asBuilt.commits.length === 0 ? (
-            <EmptyState
-              icon={<GitCommitIcon className="size-5" />}
-              title="No commits captured"
-              description="Connect GitHub to pull the commit history this project was built from."
-            />
-          ) : (
-            <div>
-              <ul className="divide-y divide-border">
-                {asBuilt.commits.slice(0, AS_BUILT_LIMITS.commits).map((c) => (
-                  <CommitListItem key={c.sha} commit={c} />
-                ))}
-              </ul>
-              <div className="mt-1 flex justify-end">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  nativeButton={false}
-                  render={<a href={expandHref("recent-commits")} />}
-                  className="px-2"
-                  aria-label="View all recent commits"
-                  title="View all recent commits"
-                >
-                  <Maximize2Icon className="size-4" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
   );
 }

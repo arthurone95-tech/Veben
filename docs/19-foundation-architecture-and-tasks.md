@@ -884,8 +884,10 @@ Use:
 ```env
 NVIDIA_FOUNDATION_PROVIDER=nvidia
 NVIDIA_FOUNDATION_API_KEY=
-NVIDIA_FOUNDATION_MODEL=meta/llama-3.3-70b-instruct
+NVIDIA_FOUNDATION_MODEL=nvidia/nemotron-3-super-120b-a12b
 ```
+
+The model must answer inside the 12s provider ceiling (`lib/ai/provider-timeout.ts`). `meta/llama-3.3-70b-instruct`, previously the default, is retired from the endpoint and returns HTTP 410; because every provider fault degrades to `insufficient`, a retired model does not look broken — it looks like the model had no opinion. That is what the `[foundation:ai]` cause codes exist to prevent (docs/14).
 
 The same NVIDIA API key may initially be used for M4, M5, and Foundation.
 
@@ -1286,7 +1288,7 @@ Requirements:
 ```env
 NVIDIA_FOUNDATION_PROVIDER=nvidia
 NVIDIA_FOUNDATION_API_KEY=
-NVIDIA_FOUNDATION_MODEL=meta/llama-3.3-70b-instruct
+NVIDIA_FOUNDATION_MODEL=nvidia/nemotron-3-super-120b-a12b
 ```
 
 NVIDIA should receive:

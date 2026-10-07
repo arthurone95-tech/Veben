@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { DocsShell, DocSection } from "@/components/docs/docs-shell";
 
 export const metadata: Metadata = {
@@ -30,8 +31,8 @@ export default function GettingStartedPage() {
 
       <DocSection title="Create a project">
         <p>
-          On the <a href="/projects">Projects</a> page, create a project inside your workspace. You
-          can add the repository URL later.
+          On the <Link href="/projects">Projects</Link> page, create a project inside your
+          workspace. You can add the repository URL later.
         </p>
         <p>
           Each project is where Veben compares your Blueprint against what actually ships. For a

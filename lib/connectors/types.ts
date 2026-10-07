@@ -29,6 +29,10 @@ export interface FetchParams {
   repo?: { owner: string; repo: string };
   accessToken: string;
   perPage?: number;
+  /** Target branch/ref/SHA for commits (passed as sha param to GitHub commits API). */
+  sha?: string;
+  /** Optional branch name for normalized commits. */
+  branch?: string;
   /** Vercel target project/team for deployments. */
   teamId?: string;
   projectId?: string;
@@ -42,6 +46,7 @@ export interface RawData {
   pulls?: unknown[];
   deployments?: unknown[];
   errorGroups?: unknown[];
+  branch?: string | null;
 }
 
 /** The standardized, Zod-validated output of a connector (docs/07 §3). */

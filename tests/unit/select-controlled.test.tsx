@@ -1,10 +1,11 @@
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
+import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 import { WorkspaceSwitcherInline } from "@/components/projects/workspace-switcher-inline";
 
 const nav = vi.hoisted(() => ({
   useRouter: vi.fn(),
+  usePathname: vi.fn(),
   useSearchParams: vi.fn(),
 }));
 
@@ -36,15 +37,16 @@ describe("Base UI Select controlled value (docs/14 select warning)", () => {
     vi.restoreAllMocks();
   });
 
-  it("ProjectPicker does not flip uncontrolled->controlled when the project id resolves", () => {
+  it("ProjectSwitcher does not flip uncontrolled->controlled when the project list resolves", () => {
     nav.useRouter.mockReturnValue({ push: vi.fn() });
+    nav.usePathname.mockReturnValue("/projects/p1/drift");
     nav.useSearchParams.mockReturnValue(new URLSearchParams("ws=w1"));
     const error = errorSpy();
 
-    const { rerender } = render(
-      <ProjectPicker projects={PROJECTS} value={null} basePath="/blueprint" />,
-    );
-    rerender(<ProjectPicker projects={PROJECTS} value="p1" basePath="/blueprint" />);
+    // The project id is authoritative from the URL, so the Select is controlled
+    // from the first render. The list arriving later must not change that.
+    const { rerender } = render(<ProjectSwitcher projects={[]} projectId="p1" />);
+    rerender(<ProjectSwitcher projects={PROJECTS} projectId="p1" />);
 
     expect(hasUncontrolledWarning(error)).toBe(false);
   });

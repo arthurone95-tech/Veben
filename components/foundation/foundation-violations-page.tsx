@@ -9,19 +9,15 @@ import {
   ShieldQuestionMarkIcon,
 } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
-import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
-import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FoundationCycleCard } from "@/components/foundation/foundation-cycle-card";
+import { projectHref } from "@/lib/utils/project-paths";
 import type {
   FoundationClosedCyclesResult,
   FoundationViolationListRow,
   FoundationViolationsPageResult,
 } from "@/lib/actions/foundation";
-
-const SECTION_PATH = "/drift/foundation-violations";
 
 /** Paused rules and the breaches they are holding, disclosed rather than hidden. */
 function ParkedNote({ pausedRules, parked }: { pausedRules: number; parked: number }) {
@@ -188,15 +184,14 @@ function ClosedCycles({
 }
 
 /**
- * Dedicated Foundation Violations page (/drift/foundation-violations).
+ * Dedicated Foundation Violations page (/projects/[projectId]/drift/foundation-violations).
  *
  * The Drift dashboard card is a capped preview; this page is the complete
- * surface for a project's Foundation cycles. It deliberately reuses the existing
- * dashboard shell (sticky breadcrumb bar + ProjectPicker, mirroring
- * AsBuiltSectionPage) rather than introducing a modal, and it renders one entry
- * per breach cycle - the Foundation rule is the unit, never the file or the
- * commit, so a rule breached by several files stays a single entry with all of
- * its evidence.
+ * surface for a project's Foundation cycles. Project identity and navigation
+ * come from the project-scoped layout, so this page renders content only, and it
+ * renders one entry per breach cycle - the Foundation rule is the unit, never the
+ * file or the commit, so a rule breached by several files stays a single entry
+ * with all of its evidence.
  *
  * The open view answers a compliance question and keeps the five honest states
  * that question needs. The closed view answers a history question and is
@@ -204,27 +199,19 @@ function ClosedCycles({
  * "the Foundation holds".
  */
 export function FoundationViolationsPage({
-  projects,
   projectId,
-  workspaceId,
   projectName,
   result,
   closed,
 }: {
-  projects: { id: string; name: string }[];
   projectId: string | null;
-  workspaceId: string | null;
   projectName: string | null;
   result: FoundationViolationsPageResult | null;
   closed: FoundationClosedCyclesResult | null;
 }) {
-  usePersistedProject({ projects, projectId, basePath: SECTION_PATH });
   const [view, setView] = React.useState<"open" | "closed" | "all">("open");
 
-  const params = new URLSearchParams();
-  if (workspaceId) params.set("ws", workspaceId);
-  if (projectId) params.set("project", projectId);
-  const driftHref = `/drift?${params.toString()}`;
+  const driftHref = projectId ? projectHref(projectId, "drift") : "/projects";
 
   const openCycles: FoundationViolationListRow[] = result?.state === "violations" ? result.violations : [];
   const closedCycles: FoundationViolationListRow[] = closed?.state === "cycles" ? closed.cycles : [];
@@ -237,10 +224,6 @@ export function FoundationViolationsPage({
 
   return (
     <div>
-      <div className="-mx-4 -mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-4 py-2 md:-mx-6 md:-mt-6 md:px-6 lg:sticky lg:top-14 lg:z-20">
-        <PageBreadcrumb items={[{ label: "Drift", href: driftHref }, { label: "Foundation violations" }]} />
-        <ProjectPicker projects={projects} value={projectId} basePath={SECTION_PATH} />
-      </div>
 
       <div className="mt-4 space-y-4 md:mt-5">
         <div className="flex flex-wrap items-start justify-between gap-3">

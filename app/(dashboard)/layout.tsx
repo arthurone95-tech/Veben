@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/supabase/server";
-import { listWorkspacesAction } from "@/lib/actions/workspaces";
+import { getDashboardShellContext } from "@/lib/utils/dashboard-shell-context";
 import { AppShell } from "@/components/dashboard/app-shell";
 
 export default async function DashboardLayout({
@@ -11,10 +11,13 @@ export default async function DashboardLayout({
   const user = await getUser();
   if (!user) redirect("/login");
 
-  const workspaceId = await listWorkspacesAction().then((workspaces) => workspaces[0]?.id ?? null);
+  const shell = await getDashboardShellContext();
 
   return (
-    <AppShell workspaceId={workspaceId} userEmail={user.email ?? ""}>
+    <AppShell
+      workspaceId={shell.workspaceId}
+      userEmail={user.email ?? ""}
+    >
       {children}
     </AppShell>
   );

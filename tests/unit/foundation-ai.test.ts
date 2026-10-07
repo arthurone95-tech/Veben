@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  MAX_FOUNDATION_AI_COMMITS,
   NVIDIA_FOUNDATION_BASE_URL_DEFAULT,
   NVIDIA_FOUNDATION_MODEL_DEFAULT,
   buildFoundationVerdictMessages,
@@ -7,7 +8,9 @@ import {
   FoundationUnavailableError,
   isFoundationNvidiaConfigured,
   resolveFoundationNvidiaConfig,
+  resolveNamedCommit,
   requestFoundationVerdict,
+  selectCommitsForFoundationAi,
 } from "@/lib/ai/foundation";
 
 const COMMITS = [
@@ -219,5 +222,211 @@ describe("requestFoundationVerdict", () => {
         fetchImpl: fetchMock,
       }),
     ).rejects.toThrow(FoundationUnavailableError);
+  });
+});
+
+describe("resolveNamedCommit", () => {
+  // Real Git shas are 40 characters. Every fixture in this file used to be six,
+  // which is exactly why the abbreviation bug survived: at six characters the
+  // abbreviated form and the full form are the same string and nothing fails.
+  const OFFERED = [
+    "abcdef1234567890abcdef1234567890abcdef12",
+    "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+  ];
+
+  it("resolves the abbreviation the prompt actually shows", () => {
+    expect(resolveNamedCommit(OFFERED, "abcdef1")).toBe(OFFERED[0]);
+  });
+
+  it("resolves a full sha unchanged", () => {
+    expect(resolveNamedCommit(OFFERED, OFFERED[1])).toBe(OFFERED[1]);
+  });
+
+  it("ignores case and surrounding whitespace", () => {
+    expect(resolveNamedCommit(OFFERED, "  ABCDEF1  ")).toBe(OFFERED[0]);
+  });
+
+  it("refuses an abbreviation too short to be one", () => {
+    // "a" would match exactly one commit, and accepting it would let a one
+    // character guess claim whichever commit happens to start with it.
+    expect(resolveNamedCommit(OFFERED, "a")).toBeNull();
+    expect(resolveNamedCommit(OFFERED, "abcdef")).toBeNull();
+  });
+
+  it("refuses an ambiguous abbreviation rather than guessing", () => {
+    // Two of the offered commits genuinely share a seven-character prefix, so
+    // the abbreviation identifies two candidates. Picking one would be inventing
+    // an attribution, which is the thing the check exists to prevent.
+    const ambiguous = ["abc1111aaaa", "abc1111bbbb"];
+    expect(resolveNamedCommit(ambiguous, "abc1111")).toBeNull();
+    // ...while a longer abbreviation that distinguishes them still resolves.
+    expect(resolveNamedCommit(ambiguous, "abc1111a")).toBe(ambiguous[0]);
+  });
+
+  it("refuses a commit that was never offered", () => {
+    expect(resolveNamedCommit(OFFERED, "deadbee")).toBeNull();
+  });
+
+  it("refuses an absent or empty name", () => {
+    expect(resolveNamedCommit(OFFERED, undefined)).toBeNull();
+    expect(resolveNamedCommit(OFFERED, "   ")).toBeNull();
+  });
+});
+
+describe("selectCommitsForFoundationAi", () => {
+  const many = Array.from({ length: MAX_FOUNDATION_AI_COMMITS + 5 }, (_, i) => ({
+    sha: `${i.toString(16).padStart(7, "0")}${"b".repeat(33)}`,
+    message: `chore: change ${i}`,
+    files: [`src/file-${i}.ts`],
+  }));
+
+  it("keeps the newest commits, which is the end of the window", () => {
+    const selected = selectCommitsForFoundationAi(many);
+    expect(selected).toHaveLength(MAX_FOUNDATION_AI_COMMITS);
+    expect(selected[0].message).toBe(`chore: change 5`);
+    expect(selected.at(-1)?.message).toBe(`chore: change ${MAX_FOUNDATION_AI_COMMITS + 4}`);
+  });
+
+  it("returns everything when the window is inside the cap", () => {
+    expect(selectCommitsForFoundationAi(many.slice(0, 3))).toHaveLength(3);
+  });
+
+  it("agrees with the prompt, so the cross-check cannot outrun the evidence", () => {
+    // The engine validates the model's attribution against this set. If the two
+    // disagreed, a stored verdict could name a commit the prompt never showed.
+    const shown = selectCommitsForFoundationAi(many);
+    const { user } = buildFoundationVerdictMessages("r", many);
+    for (const commit of shown) {
+      expect(user).toContain(`- ${commit.sha.slice(0, 7)}`);
+    }
+    for (const dropped of many.slice(0, 5)) {
+      expect(user).not.toContain(`- ${dropped.sha.slice(0, 7)}`);
+    }
+  });
+});
+
+describe("the timeout ceiling", () => {
+  const hanging = () => new Promise<Response>(() => {}) as Promise<Response>;
+
+  it("gives up on a provider that never answers", async () => {
+    await expect(
+      requestFoundationVerdict({
+        apiKey: "k",
+        rule: "never commit api keys",
+        commits: COMMITS,
+        fetchImpl: hanging as unknown as typeof fetch,
+        timeoutMs: 20,
+      }),
+    ).rejects.toThrow(FoundationUnavailableError);
+  });
+
+  it("reports a timeout as its own code, not as an unreachable host", async () => {
+    // These send an operator to different places: one is a socket problem, the
+    // other is a provider that accepted the connection and stopped answering.
+    const error = await requestFoundationVerdict({
+      apiKey: "k",
+      rule: "never commit api keys",
+      commits: COMMITS,
+      fetchImpl: hanging as unknown as typeof fetch,
+      timeoutMs: 20,
+    }).catch((e: unknown) => e as FoundationUnavailableError);
+
+    expect(error).toBeInstanceOf(FoundationUnavailableError);
+    expect((error as FoundationUnavailableError).code).toBe("nvidia_timeout_after_20ms");
+  });
+
+  it("aborts the underlying request when the ceiling is reached", async () => {
+    let seen: AbortSignal | undefined;
+    const spy = vi.fn((_url: string, init?: RequestInit) => {
+      seen = init?.signal ?? undefined;
+      return hanging();
+    }) as unknown as typeof fetch;
+
+    await requestFoundationVerdict({
+      apiKey: "k",
+      rule: "never commit api keys",
+      commits: COMMITS,
+      fetchImpl: spy,
+      timeoutMs: 20,
+    }).catch(() => undefined);
+
+    expect(seen).toBeInstanceOf(AbortSignal);
+    expect(seen?.aborted).toBe(true);
+  });
+
+  it("does not time out a provider that answers in time", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: '{"verdict":"satisfied","summary":"clear"}' } }],
+      }),
+    })) as unknown as typeof fetch;
+
+    const verdict = await requestFoundationVerdict({
+      apiKey: "k",
+      rule: "never commit api keys",
+      commits: COMMITS,
+      fetchImpl: fetchMock,
+      timeoutMs: 5_000,
+    });
+    expect(verdict.verdict).toBe("satisfied");
+  });
+});
+
+describe("failure codes", () => {
+  const call = async (fetchImpl: typeof fetch) =>
+    requestFoundationVerdict({
+      apiKey: "k",
+      rule: "never commit api keys",
+      commits: COMMITS,
+      fetchImpl,
+      timeoutMs: 1_000,
+    });
+
+  const status = (code: number) =>
+    (async () => ({ ok: false, status: code })) as unknown as typeof fetch;
+
+  const codeOf = async (promise: Promise<unknown>) => {
+    const error = await promise.catch((e: unknown) => e as FoundationUnavailableError);
+    return (error as FoundationUnavailableError).code;
+  };
+
+  it("separates a rate limit from an outage from a bad key", async () => {
+    expect(await codeOf(call(status(429)))).toBe("nvidia_rate_limited");
+    expect(await codeOf(call(status(401)))).toBe("nvidia_auth_failed");
+    expect(await codeOf(call(status(403)))).toBe("nvidia_auth_failed");
+    expect(await codeOf(call(status(503)))).toBe("nvidia_server_error_503");
+    expect(await codeOf(call(status(418)))).toBe("nvidia_http_418");
+  });
+
+  it("names an unreachable provider and an unusable answer differently", async () => {
+    const unreachable = (async () => {
+      throw new Error("dns");
+    }) as unknown as typeof fetch;
+    expect(await codeOf(call(unreachable))).toBe("nvidia_unreachable");
+
+    const empty = (async () => ({
+      ok: true,
+      json: async () => ({ choices: [] }),
+    })) as unknown as typeof fetch;
+    expect(await codeOf(call(empty))).toBe("nvidia_empty");
+  });
+
+  it("assigns a distinct code to each unusable-output shape", () => {
+    // Prose is a prompt or model problem, broken JSON usually a truncation, and
+    // a schema violation usually the schema itself. One opaque marker sent all
+    // three to the same investigation.
+    const codeOfSync = (raw: string) => {
+      try {
+        extractFoundationVerdict(raw);
+        return null;
+      } catch (e) {
+        return (e as FoundationUnavailableError).code;
+      }
+    };
+    expect(codeOfSync("the rule looks respected to me")).toBe("nvidia_no_json_object");
+    expect(codeOfSync("{not json}")).toBe("nvidia_malformed_json");
+    expect(codeOfSync('{"verdict":"maybe","summary":"?"}')).toBe("nvidia_invalid_verdict");
+    expect(codeOfSync('{"verdict":"violated","summary":"  "}')).toBe("nvidia_invalid_verdict");
   });
 });

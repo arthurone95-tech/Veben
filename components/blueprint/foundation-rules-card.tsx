@@ -25,15 +25,13 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
+import { projectHref } from "@/lib/utils/project-paths";
 
 /** Blueprint: maintain the non-negotiable Foundation rules (docs/16 §2). */
 export function FoundationRulesCard({
   projectId,
-  workspaceId = null,
 }: {
   projectId: string;
-  /** Carried into the Drift link so it cannot fall back to another workspace. */
-  workspaceId?: string | null;
 }) {
   const [data, setData] = React.useState<FoundationRulesView | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -108,15 +106,10 @@ export function FoundationRulesCard({
   const rules = data?.rules ?? [];
   const openViolations = data?.openViolations ?? 0;
 
-  // Carries `ws` as well as `project`. With only the project id, the Drift route
-  // resolves the workspace from the persisted cookie and can land on a
-  // different workspace's project.
-  const driftHref = (() => {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set("ws", workspaceId);
-    if (projectId) params.set("project", projectId);
-    return `/drift?${params.toString()}`;
-  })();
+  // The project is already part of the path this card is rendered under, so the
+  // link stays inside that project. Carrying `ws`/`project` as query parameters
+  // is no longer needed: the project-scoped route reads the id from the URL.
+  const driftHref = projectHref(projectId, "drift");
 
   return (
     <Card>
@@ -144,6 +137,7 @@ export function FoundationRulesCard({
       <CardContent className="space-y-3">
         <form onSubmit={handleAdd} className="flex gap-2">
           <Input
+            id="new-foundation-rule"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder='e.g. "never commit api keys"'

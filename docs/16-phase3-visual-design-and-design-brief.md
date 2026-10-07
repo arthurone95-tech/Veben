@@ -14,7 +14,7 @@ Design basis: this brief is a delta over the approved Phase 1/2 design system. N
 5. **Own Sentry:** implement in Phase 3; separate from the Sentry connector (which reads external Sentry data); credentials supplied at implementation time.
 6. **Playwright/E2E:** dedicated Supabase test project; designed seeding/reset strategy; no dependence on production data.
 7. **Embeddings storage:** prefer Supabase/Postgres `pgvector`; verify pgvector support in the current Supabase DB before writing the migration; do not silently substitute JSON/float arrays unless pgvector cannot be used.
-8. **NVIDIA model for revision suggestions:** plain `fetch` client against NVIDIA's OpenAI-compatible chat-completions endpoint (no OpenAI SDK); provider, base URL, and model isolated behind dedicated environment variables (`NVIDIA_REVISION_PROVIDER`, `NVIDIA_REVISION_API_KEY`, `NVIDIA_REVISION_BASE_URL`, `NVIDIA_REVISION_MODEL`, default model `moonshotai/kimi-k3`) so the model can change later without rewriting the feature.
+8. **NVIDIA model for revision suggestions:** plain `fetch` client against NVIDIA's OpenAI-compatible chat-completions endpoint (no OpenAI SDK); provider, base URL, and model isolated behind dedicated environment variables (`NVIDIA_REVISION_PROVIDER`, `NVIDIA_REVISION_API_KEY`, `NVIDIA_REVISION_BASE_URL`, `NVIDIA_REVISION_MODEL`, default model `nvidia/nemotron-3-super-120b-a12b`) so the model can change later without rewriting the feature. The call is bounded by a 12s ceiling — the previous default `moonshotai/kimi-k3` took 123s for the same prompt and could not meet it (docs/14).
 
 ## 1. Non-Negotiable Constraints (unchanged from docs/13, docs/15)
 

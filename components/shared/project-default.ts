@@ -4,9 +4,9 @@
  * Client-side "open this project by default" preference (Settings → Projects).
  *
  * Mirrors the choice into a cookie (read by server routes in
- * `resolveProjectId`) and localStorage (read by `usePersistedProject` so a
- * fresh visit with no prior selection restores the default without a picker
- * flash). Persisting to both keeps the two resolution paths consistent.
+ * `resolveProjectId`) and localStorage. The localStorage half is a client-side
+ * fallback for renders that cannot see the cookie yet; persisting to both keeps
+ * the two resolution paths consistent rather than letting them disagree.
  */
 
 export const DEFAULT_PROJECT_KEY = "veben-default-project";

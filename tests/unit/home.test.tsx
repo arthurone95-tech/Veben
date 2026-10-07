@@ -10,9 +10,9 @@ describe("Home", () => {
 
   it("offers Get started and Sign in CTAs linking to auth pages", () => {
     render(<Home />);
-    // Base UI Button-as-link renders an <a role="button">.
-    const getStarted = screen.getAllByRole("button", { name: /get started/i });
-    const signIn = screen.getAllByRole("button", { name: /sign in/i });
+    // These only navigate, so they are real links rather than buttons.
+    const getStarted = screen.getAllByRole("link", { name: /get started/i });
+    const signIn = screen.getAllByRole("link", { name: /sign in/i });
     expect(getStarted.length).toBeGreaterThan(0);
     expect(signIn.length).toBeGreaterThan(0);
     expect(getStarted[0]).toHaveAttribute("href", "/signup");

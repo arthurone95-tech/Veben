@@ -67,12 +67,7 @@ function renderPage(
 ) {
   return render(
     <FoundationViolationsPage
-      projects={[
-        { id: "p1", name: "Test Project" },
-        { id: "p2", name: "Second Project" },
-      ]}
       projectId={overrides.projectId === undefined ? "p1" : overrides.projectId}
-      workspaceId="ws1"
       projectName={overrides.projectName === undefined ? "Test Project" : overrides.projectName}
       result={result}
       closed={overrides.closed === undefined ? { state: "none" } : overrides.closed}
@@ -135,17 +130,13 @@ describe("FoundationViolationsPage", () => {
     expect(screen.getByText("bad-script.js")).toBeInTheDocument();
   });
 
-  it("names the current project and links back to Drift", () => {
+  it("names the current project and links back to its Drift page", () => {
     renderPage(violating([row()]));
 
     expect(
       screen.getByText(/Open breaches of non-negotiable constraints in Test Project/),
     ).toBeInTheDocument();
-    expect(screen.getByText("Back to Drift")).toHaveAttribute("href", "/drift?ws=ws1&project=p1");
-    expect(screen.getByRole("link", { name: "Drift" })).toHaveAttribute(
-      "href",
-      "/drift?ws=ws1&project=p1",
-    );
+    expect(screen.getByText("Back to Drift")).toHaveAttribute("href", "/projects/p1/drift");
   });
 
   it("uses the singular form for a single open violation", () => {

@@ -9,8 +9,11 @@ const detectFoundationViolationsOnBranches = vi.mocked(realDetectOnBranches);
 /** The mocked pass opener, which is what now receives the credentials. */
 const openSharedRepositoryPass = vi.mocked(realOpenSharedPass);
 
-const { dbMock, selectQueue } = vi.hoisted(() => {
+const { dbMock, selectQueue, insertCalls } = vi.hoisted(() => {
   const selectQueue: unknown[][] = [];
+  // Every `.values(...)` payload, so a test can inspect the row a capture wrote
+  // (source / sourceRef are the isolation contract).
+  const insertCalls: { values: unknown }[] = [];
   // Foundation reads its active rules through a `where(...).orderBy(...)` chain,
   // so the mock supports `orderBy` as well as the capture queries' own methods.
   const thenable = () => {
@@ -24,14 +27,21 @@ const { dbMock, selectQueue } = vi.hoisted(() => {
   };
   const dbMock = {
     select: vi.fn(() => ({ from: vi.fn(() => ({ where: vi.fn(() => thenable()) })) })),
-    insert: vi.fn(() => ({ values: vi.fn(() => ({ returning: () => selectQueue.shift() ?? [] })) })),
+    insert: vi.fn(() => ({
+      values: vi.fn((values: unknown) => {
+        insertCalls.push({ values });
+        return { returning: () => selectQueue.shift() ?? [] };
+      }),
+    })),
+    update: vi.fn(() => ({ set: vi.fn(() => ({ where: vi.fn(async () => undefined) })) })),
   };
-  return { dbMock, selectQueue };
+  return { dbMock, selectQueue, insertCalls };
 });
 
 const {
   githubFetchData,
   githubNormalize,
+  resolveDefaultBranch,
   fetchCommitDetail,
   vercelFetchData,
   vercelNormalize,
@@ -46,6 +56,10 @@ const {
 } = vi.hoisted(() => ({
   githubFetchData: vi.fn(),
   githubNormalize: vi.fn(),
+  // Production mode resolves the repository default branch and passes it as the
+  // explicit ref. `mockClear` (used in the suites below) keeps this
+  // implementation, so every suite starts from the canonical production default.
+  resolveDefaultBranch: vi.fn(async () => "main"),
   fetchCommitDetail: vi.fn(),
   vercelFetchData: vi.fn(),
   vercelNormalize: vi.fn(),
@@ -81,6 +95,7 @@ vi.mock("@/lib/db/schema", () => ({
 vi.mock("@/lib/connectors/github", () => ({
   githubConnector: { fetchData: githubFetchData, normalize: githubNormalize },
   fetchGitHubCommitDetail: fetchCommitDetail,
+  resolveDefaultBranch,
 }));
 vi.mock("@/lib/connectors/vercel", () => ({
   vercelConnector: { fetchData: vercelFetchData, normalize: vercelNormalize },
@@ -527,5 +542,160 @@ it("reports which commits could not be examined", async () => {
     // `partial` describes provider data, and the As-Built data did land.
     expect(result.partial).toBe(true);
     expect(result.foundation).toBeDefined();
+  });
+});
+
+/**
+ * Explicit inspection source selection (production + explicit inspection).
+ *
+ * Production is the canonical capture. When no inspection ref is supplied the
+ * engine resolves the repository default branch and names it on the GitHub
+ * request. When an inspection ref is supplied it must be the exact ref sent to
+ * GitHub and must not be resolved through (or replace) the default branch.
+ *
+ * These tests pin both halves: the *request* the app makes (which ref reaches
+ * GitHub) and the *persistence* isolation (docs/14 #105) — an inspection capture
+ * records its own source/ref on the snapshot, never writes the canonical
+ * production commit list, and never runs the production Vercel/Sentry or the
+ * canonical Foundation lifecycle.
+ */
+describe("captureProjectSnapshot · explicit inspection ref", () => {
+  /** A successful capture reads: project, creds, the snapshot insert, then rules. */
+  function primeCapture() {
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
+    selectQueue.push([
+      { id: "snap1", projectId: "p1", commitSha: FULL_COMMIT, deploymentId: null, metadata: {}, capturedAt: new Date() },
+    ]);
+    selectQueue.push([]); // Foundation rules read (no active rules)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    selectQueue.length = 0;
+    insertCalls.length = 0;
+    resolveDefaultBranch.mockResolvedValue("main");
+    (githubFetchData).mockResolvedValue({ data: COMMITS });
+    (githubNormalize).mockReturnValue({ commits: COMMITS });
+    (fetchCommitDetail).mockResolvedValue([]);
+    (vercelFetchData).mockResolvedValue({});
+    (vercelNormalize).mockReturnValue({});
+    (sentryFetchData).mockResolvedValue({});
+    (sentryNormalize).mockReturnValue({});
+    (decryptSecret).mockResolvedValue("token");
+    (getLatestBlueprint).mockResolvedValue(null);
+    (computeDeviation).mockResolvedValue({ score: null, method: "embeddings" });
+  });
+
+  it("resolves and sends the default branch when no inspection ref is given", async () => {
+    primeCapture();
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    expect(resolveDefaultBranch).toHaveBeenCalledWith("token", { owner: "octocat", repo: "Hello-World" });
+    expect(githubFetchData).toHaveBeenCalledWith(
+      expect.objectContaining({ sha: "main", branch: "main" }),
+    );
+  });
+
+  it("sends the explicit inspection ref without consulting the default branch", async () => {
+    primeCapture();
+
+    const result = await captureProjectSnapshot("p1", { inspectionRef: "feature/foundation-resolution-3" });
+
+    expect(result.ok).toBe(true);
+    expect(resolveDefaultBranch).not.toHaveBeenCalled();
+    expect(githubFetchData).toHaveBeenCalledWith(
+      expect.objectContaining({ sha: "feature/foundation-resolution-3", branch: "feature/foundation-resolution-3" }),
+    );
+  });
+
+  it("returns to the default branch after an inspection capture (request-scoped only)", async () => {
+    primeCapture();
+    primeCapture();
+
+    await captureProjectSnapshot("p1", { inspectionRef: "feature/foundation-resolution-3" });
+    await captureProjectSnapshot("p1");
+
+    const calls = (githubFetchData).mock.calls;
+    expect(calls[0][0]).toEqual(expect.objectContaining({ sha: "feature/foundation-resolution-3" }));
+    expect(calls[1][0]).toEqual(expect.objectContaining({ sha: "main", branch: "main" }));
+  });
+
+  it("fails safely on an invalid ref and records no snapshot", async () => {
+    selectQueue.push([PROJECT]);
+    selectQueue.push([{ provider: "github", accessToken: "t", config: null }]);
+    (githubFetchData).mockRejectedValue(new ApiError(404, "Not Found"));
+
+    const result = await captureProjectSnapshot("p1", { inspectionRef: "does-not-exist" });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("github_error");
+    }
+    // No snapshot insert happened, and the request never silently fell back to
+    // the default branch.
+    expect(dbMock.insert).not.toHaveBeenCalled();
+    expect(resolveDefaultBranch).not.toHaveBeenCalled();
+    expect(githubFetchData).toHaveBeenCalledWith(expect.objectContaining({ sha: "does-not-exist" }));
+  });
+
+  it("records a production capture with source=production and no ref", async () => {
+    primeCapture();
+
+    const result = await captureProjectSnapshot("p1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.source).toBe("production");
+    expect(result.inspectionRef).toBeNull();
+    // Production is the one source that writes the project-wide commit list.
+    expect(upsertCommits).toHaveBeenCalledWith("p1", expect.any(Array));
+    const snapshotInsert = insertCalls.find((c) => (c.values as { source?: string })?.source !== undefined);
+    expect(snapshotInsert?.values).toMatchObject({ source: "production", sourceRef: null });
+  });
+
+  it("isolates an inspection capture: snapshot carries source/ref and nothing canonical is written", async () => {
+    primeCapture();
+
+    const result = await captureProjectSnapshot("p1", { inspectionRef: "feature/foundation-resolution-3" });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.source).toBe("inspection");
+    expect(result.inspectionRef).toBe("feature/foundation-resolution-3");
+    // The ref's commits are still captured — on the inspection snapshot itself.
+    expect(result.commits).toBe(1);
+    // The project-wide commits table is production-only.
+    expect(upsertCommits).not.toHaveBeenCalled();
+    // Vercel/Sentry are production, project-scoped facts with no source
+    // discriminator, so an inspection capture must not touch them.
+    expect(vercelFetchData).not.toHaveBeenCalled();
+    expect(sentryFetchData).not.toHaveBeenCalled();
+    // The snapshot row is the discriminator canonical readers filter on.
+    const snapshotInsert = insertCalls.find((c) => (c.values as { source?: string })?.source !== undefined);
+    expect(snapshotInsert?.values).toMatchObject({
+      source: "inspection",
+      sourceRef: "feature/foundation-resolution-3",
+    });
+  });
+
+  it("evaluates Foundation for an inspection capture without persisting canonical violations", async () => {
+    // The inspection path must not run the repository-wide detection + resolution
+    // pass (that owns the production violation lifecycle). It evaluates the ref's
+    // commit window through `evaluateFoundationRules`, which writes nothing.
+    primeCapture();
+
+    const result = await captureProjectSnapshot("p1", { inspectionRef: "feature/foundation-resolution-3" });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("expected success");
+    expect(result.foundation?.ok).toBe(true);
+    // The canonical repository pass was never opened for an inspection.
+    expect(openSharedRepositoryPass).not.toHaveBeenCalled();
+    // The metadata update carries the inspection Foundation result, not a
+    // `foundation_violations` insert.
+    expect(dbMock.update).toHaveBeenCalled();
   });
 });

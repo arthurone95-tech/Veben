@@ -22,9 +22,24 @@
  */
 
 import { z } from "zod";
+import { fetchWithProviderTimeout, ProviderTimeoutError } from "@/lib/ai/provider-timeout";
 
 export const NVIDIA_REVISION_BASE_URL_DEFAULT = "https://integrate.api.nvidia.com/v1";
-export const NVIDIA_REVISION_MODEL_DEFAULT = "moonshotai/kimi-k3";
+/**
+ * `moonshotai/kimi-k3` was the default here and had to go.
+ *
+ * Measured live against the same revision prompt: **123 seconds** for 32
+ * completion tokens. It was survivable only because nothing bounded the call -
+ * the first version of this wrapper had no timeout, so a user asking for a
+ * revision waited two minutes and most likely navigated away. With the ceiling in
+ * `provider-timeout.ts` the same request now fails in 12 seconds with a
+ * `nvidia_timeout_after_12000ms` code, which is correct behaviour pointed at the
+ * wrong model. A model that cannot answer inside the ceiling is not configured.
+ *
+ * `nvidia/nemotron-3-super-120b-a12b` produces the required JSON in ~4s for the
+ * same prompt. See docs/14.
+ */
+export const NVIDIA_REVISION_MODEL_DEFAULT = "nvidia/nemotron-3-super-120b-a12b";
 export const NVIDIA_REVISION_PROVIDER_DEFAULT = "nvidia";
 
 export interface NvidiaEnvConfig {
@@ -57,12 +72,16 @@ export interface RevisionSuggestion {
 
 /** Marker for every "AI could not produce a suggestion" condition. */
 export class RevisionUnavailableError extends Error {
+  /** Machine-readable cause. Stable, so operators can count outages by reason. */
+  readonly code: string;
+
   constructor(
     reason: string = "revision_unavailable",
     options?: { cause?: unknown },
   ) {
     super(reason, options);
     this.name = "RevisionUnavailableError";
+    this.code = reason;
   }
 }
 
@@ -74,6 +93,8 @@ export interface RevisionRequestContext {
   commitMessages: string[];
   /** Injectable for tests; defaults to the global fetch. */
   fetchImpl?: typeof fetch;
+  /** Overridable for tests; production uses `PROVIDER_TIMEOUT_MS`. */
+  timeoutMs?: number;
 }
 
 const MAX_BLUEPRINT_CHARS = 8000;
@@ -160,8 +181,12 @@ export function extractSuggestion(raw: string): RevisionSuggestion {
 
 /**
  * Calls the NVIDIA chat-completions endpoint and returns the suggestion.
- * Every failure (network, HTTP status, malformed body) becomes
+ * Every failure (network, HTTP status, timeout, malformed body) becomes
  * `RevisionUnavailableError` — never a raw provider error.
+ *
+ * The call runs under `fetchWithProviderTimeout` for the same reason the
+ * Foundation wrapper does: this is reached from a revision request, and a
+ * provider that never answers must not hold that request open.
  */
 export async function requestRevisionSuggestion(
   ctx: RevisionRequestContext,
@@ -172,28 +197,34 @@ export async function requestRevisionSuggestion(
   const { system, user } = buildRevisionMessages(ctx.blueprint, ctx.commitMessages);
   const baseUrl = (ctx.baseUrl ?? NVIDIA_REVISION_BASE_URL_DEFAULT).replace(/\/+$/, "");
   const model = ctx.model ?? NVIDIA_REVISION_MODEL_DEFAULT;
-  const fetchImpl = ctx.fetchImpl ?? fetch;
 
   let res: Response;
   try {
-    res = await fetchImpl(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
+    res = await fetchWithProviderTimeout(
+      `${baseUrl}/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          temperature: 0.3,
+          max_tokens: 1200,
+          stream: false,
+        }),
       },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-        temperature: 0.3,
-        max_tokens: 1200,
-        stream: false,
-      }),
-    });
+      { fetchImpl: ctx.fetchImpl, timeoutMs: ctx.timeoutMs },
+    );
   } catch (cause) {
+    if (cause instanceof ProviderTimeoutError) {
+      throw new RevisionUnavailableError(`nvidia_timeout_after_${cause.timeoutMs}ms`, { cause });
+    }
     throw new RevisionUnavailableError("nvidia_unreachable", { cause });
   }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { ScanSearchIcon } from "lucide-react";
-import type { AsBuiltView, InspectionRow } from "@/lib/actions/inspect";
+import type { AsBuiltView } from "@/lib/actions/inspect";
 import type { AsBuiltSnapshotRow } from "@/lib/utils/as-built-snapshots";
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Badge } from "@/components/ui/badge";
@@ -127,25 +127,6 @@ export function RuntimeErrorListItem({
   );
 }
 
-export function InspectionListItem({ row, projectId }: { row: InspectionRow; projectId: string }) {
-  return (
-    <li className="flex items-center gap-3 py-2.5">
-      <span
-        className={`size-2 shrink-0 rounded-full ${row.status === "open" ? "bg-deviation" : "bg-on-track"}`}
-      />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">
-          {row.commitSha ? row.commitSha.slice(0, 7) : "No commit"} · {row.source}
-        </p>
-        <p className="text-xs text-muted-foreground">{new Date(row.createdAt).toLocaleString()}</p>
-      </div>
-      <TraceLauncher projectId={projectId} inspectionId={row.id} variant="ghost" size="sm">
-        Open
-      </TraceLauncher>
-    </li>
-  );
-}
-
 export function DeploymentListItem({
   deployment,
 }: {
@@ -190,18 +171,6 @@ export function DeploymentListItem({
           {new Date(deployment.deployedAt).toLocaleDateString()}
         </span>
       ) : null}
-    </li>
-  );
-}
-
-export function CommitListItem({ commit }: { commit: AsBuiltView["commits"][number] }) {
-  return (
-    <li className="flex items-center gap-3 py-2.5">
-      <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">
-        {commit.sha.slice(0, 7)}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{commit.message}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">{commit.author}</span>
     </li>
   );
 }

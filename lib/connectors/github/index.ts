@@ -71,11 +71,14 @@ export const githubConnector: ConnectorInterface = {
     if (!params.repo) throw new Error("GitHub connector requires a repository");
     const { owner, repo } = params.repo;
     const perPage = params.perPage ?? 25;
+    const commitParams = new URLSearchParams({ per_page: String(perPage) });
+    const targetSha = params.sha;
+    if (targetSha) commitParams.append("sha", targetSha);
     const [commits, pulls] = await Promise.all([
-      githubGet<unknown[]>(`/repos/${owner}/${repo}/commits?per_page=${perPage}`, params.accessToken),
+      githubGet<unknown[]>(`/repos/${owner}/${repo}/commits?${commitParams.toString()}`, params.accessToken),
       githubGet<unknown[]>(`/repos/${owner}/${repo}/pulls?state=all&per_page=${perPage}`, params.accessToken),
     ]);
-    return { commits, pulls };
+    return { commits, pulls, branch: params.branch ?? null };
   },
 
   normalize(raw: RawData): NormalizedShape {
@@ -110,7 +113,7 @@ export const githubConnector: ConnectorInterface = {
         author: commit.commit?.author?.name ?? commit.author?.login ?? "unknown",
         timestamp: commit.commit?.author?.date ? new Date(commit.commit.author.date) : new Date(),
         repo: "",
-        branch: "main",
+        branch: raw.branch ?? "",
         changed_files: [],
         raw_url: commit.html_url ?? "",
       };
@@ -171,6 +174,8 @@ export type CommitFileStatus = (typeof COMMIT_FILE_STATUSES)[number];
 export const COMMIT_FILE_TYPES = ["file", "dir", "submodule", "symlink"] as const;
 export type CommitFileType = (typeof COMMIT_FILE_TYPES)[number];
 
+export const PATCH_CAP_PER_FILE = 1024;
+
 /**
  * Validated shape of one entry in the commit-detail `files` array.
  *
@@ -207,6 +212,10 @@ function toCommitFileInfo(raw: unknown): CommitFileInfo | null {
   const parsed = CommitFileInfoSchema.safeParse(raw);
   if (!parsed.success) return null;
   const f = parsed.data;
+  let patch = f.patch ?? null;
+  if (patch && patch.length > PATCH_CAP_PER_FILE) {
+    patch = patch.slice(0, PATCH_CAP_PER_FILE);
+  }
   return {
     filename: f.filename,
     status: f.status,
@@ -214,7 +223,7 @@ function toCommitFileInfo(raw: unknown): CommitFileInfo | null {
     previousFilename: f.previous_filename ?? null,
     additions: f.additions,
     deletions: f.deletions,
-    patch: f.patch ?? null,
+    patch,
   };
 }
 
@@ -247,4 +256,5 @@ export async function fetchGitHubCommitDetail(
   return parsed.data.files.map(toCommitFileInfo).filter((f): f is CommitFileInfo => f !== null);
 }
 
+export { resolveDefaultBranch, listRepositoryBranches } from "./current-state";
 export { GitHubRepoUrlSchema };

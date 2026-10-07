@@ -171,4 +171,55 @@ describe("requestRevisionSuggestion", () => {
     ).rejects.toBeInstanceOf(RevisionUnavailableError);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it("gives up on a provider that never answers", async () => {
+    // A revision suggestion is requested from a UI action. Without a ceiling, a
+    // provider that accepts the connection and stops responding holds that
+    // request open indefinitely.
+    const never = () => new Promise<Response>(() => {});
+    const error = await requestRevisionSuggestion({
+      apiKey: "k",
+      blueprint: "bp",
+      commitMessages: [],
+      fetchImpl: never as unknown as typeof fetch,
+      timeoutMs: 20,
+    }).catch((e: unknown) => e as RevisionUnavailableError);
+
+    expect(error).toBeInstanceOf(RevisionUnavailableError);
+    expect((error as RevisionUnavailableError).code).toBe("nvidia_timeout_after_20ms");
+  });
+
+  it("aborts the underlying request when the ceiling is reached", async () => {
+    let seen: AbortSignal | undefined;
+    const fetchImpl = vi.fn((_url: string, init?: RequestInit) => {
+      seen = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+
+    await requestRevisionSuggestion({
+      apiKey: "k",
+      blueprint: "bp",
+      commitMessages: [],
+      fetchImpl,
+      timeoutMs: 20,
+    }).catch(() => undefined);
+
+    expect(seen).toBeInstanceOf(AbortSignal);
+    expect(seen?.aborted).toBe(true);
+  });
+
+  it("passes an abort signal on the happy path too", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      okResponse({ choices: [{ message: { content: VALID_JSON } }] }),
+    );
+    await requestRevisionSuggestion({
+      apiKey: "k",
+      blueprint: "bp",
+      commitMessages: [],
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      timeoutMs: 5_000,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
 });

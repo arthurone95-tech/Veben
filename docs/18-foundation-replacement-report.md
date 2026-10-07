@@ -43,9 +43,9 @@ Design points kept on purpose (preserved behavior):
 - Runs only for verdicts the deterministic phase leaves `insufficient`.
 - Plain `fetch` client against NVIDIA's OpenAI-compatible chat-completions endpoint (no OpenAI SDK). Functionally isolated env vars so the model can change without a code change:
 
-  `NVIDIA_FOUNDATION_PROVIDER` (default `nvidia`), `NVIDIA_FOUNDATION_API_KEY`, `NVIDIA_FOUNDATION_BASE_URL` (default `https://integrate.api.nvidia.com/v1`), `NVIDIA_FOUNDATION_MODEL` (default `meta/llama-3.3-70b-instruct`).
+  `NVIDIA_FOUNDATION_PROVIDER` (default `nvidia`), `NVIDIA_FOUNDATION_API_KEY`, `NVIDIA_FOUNDATION_BASE_URL` (default `https://integrate.api.nvidia.com/v1`), `NVIDIA_FOUNDATION_MODEL` (default `nvidia/nemotron-3-super-120b-a12b`; the previous default `meta/llama-3.3-70b-instruct` is retired from the endpoint and returns HTTP 410 — docs/14).
 
-- All failures — no key, network error, malformed reply — surface as `FoundationUnavailableError` and the result stays `insufficient`. The engine never alerts on a model failure, so Foundation works fully with no NVIDIA key.
+- All failures — no key, network error, malformed reply — surface as `FoundationUnavailableError` and the result stays `insufficient`. The engine never alerts on a model failure, so Foundation works fully with no NVIDIA key. Because every one of those failures produces the same verdict, each carries a distinct code (`nvidia_timeout_after_12000ms`, `nvidia_rate_limited`, `nvidia_auth_failed`, `nvidia_server_error_<status>`, `nvidia_unreachable`, `nvidia_empty`, `nvidia_no_json_object`, `nvidia_malformed_json`, `nvidia_invalid_verdict`) and is logged under `[foundation:ai]`; the verdict alone cannot tell an outage from a considered opinion.
 
 ### Persistence and lifecycle (`lib/engine/foundation.ts`)
 - `evaluateFoundationRules(projectId, commits, { ai })` is pure and deterministic except the optional refinement.

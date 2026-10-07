@@ -21,6 +21,13 @@
  * optional NVIDIA model refines only "insufficient" results and its output is
  * validated before it can influence any state.
  *
+ * The AI layer is also bounded and observable, because a rule that degrades to
+ * "insufficient" for any reason at all is otherwise indistinguishable from a
+ * rule that genuinely could not be decided: every provider call runs under a
+ * timeout, and every outcome - a considered opinion, an unreachable provider, an
+ * answer that could not be attributed - is logged under `[foundation:ai]` with a
+ * cause code. Identifiers and codes only, never rule text, paths or content.
+ *
  * Persistence keeps a single open violation per rule (unique partial index
  * on foundation_id WHERE status='open'). Transitions:
  *   none -> violated    INSERT an open violation, email the owner (NEW);
@@ -64,6 +71,7 @@ import { getUserEmailById } from "@/lib/supabase/admin";
 import { sendSystemAlertEmail } from "@/lib/email/templates";
 import { getAppUrl } from "@/lib/utils/app-url";
 import { safeFailureMessage } from "@/lib/utils/safe-failure-message";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
   evaluateRuleDeterministic,
   type RuleEvidence,
@@ -82,9 +90,12 @@ import {
   type SharedRepositoryPass,
 } from "./foundation-shared-pass";
 import {
+  FoundationUnavailableError,
   isFoundationNvidiaConfigured,
   requestFoundationVerdict,
   resolveFoundationNvidiaConfig,
+  resolveNamedCommit,
+  selectCommitsForFoundationAi,
   type AiFoundationVerdict,
 } from "@/lib/ai/foundation";
 
@@ -188,63 +199,155 @@ function hasUnexaminedCommits(result: RuleResult): boolean {
   return (result.evidence.unexaminedCommits?.length ?? 0) > 0;
 }
 
-/** Let the optional model refine an insufficient result; never throws. */
+/**
+ * Let the optional model refine an insufficient result; never throws.
+ *
+ * Everything below the provider call is pure, and everything the provider can do
+ * wrong is caught and logged. A model fault degrades this rule to the
+ * deterministic `insufficient` it started as and never touches state, which is
+ * the property that makes a model safe to have in the path at all.
+ */
 async function refineWithAi(base: RuleResult, foundationId: string): Promise<RuleResult> {
+  const config = resolveFoundationNvidiaConfig();
+
+  // The commits the prompt actually shows are the model's entire basis, so the
+  // attribution check below runs against exactly that set. It used to run against
+  // every commit the window held, which meant a stored verdict could claim the
+  // model had seen a commit that had been truncated out of the prompt before it
+  // was sent - the claim in `firstBreachCommitSha` was only true while the
+  // window was shorter than the cap.
+  const offered = selectCommitsForFoundationAi(base.evidence.commits);
+
+  // Read once, defensively. The log lines below run on the failure path, and a
+  // diagnostic that can itself throw would turn a model fault into a failed
+  // scan - which is the exact inversion this module exists to avoid.
+  const model = config?.model ?? "unresolved";
+
+  let verdict: AiFoundationVerdict;
   try {
-    const config = resolveFoundationNvidiaConfig();
-    // The undecided commits are the model's entire basis, so they are kept
-    // here to cross-check whatever it attributes its answer to.
-    const considered = base.evidence.commits;
-    const verdict = await requestFoundationVerdict({
+    verdict = await requestFoundationVerdict({
       apiKey: config.apiKey,
       baseUrl: config.baseUrl,
       model: config.model,
       rule: base.rule,
-      commits: considered.map((c) => ({ sha: c.sha, message: c.message, files: c.changedFiles })),
+      commits: offered.map((c: any) => {
+        const fileDiffs: Record<string, string | null> = {};
+        if (c.changedFileDiffs) {
+          for (const f of c.changedFiles ?? []) {
+            if (f in c.changedFileDiffs) {
+              fileDiffs[f] = c.changedFileDiffs[f] ?? null;
+            }
+          }
+        }
+        return { sha: c.sha, message: c.message, files: c.changedFiles ?? [], fileDiffs };
+      }),
       evaluator: base.evidence.evaluator,
     });
-    if (verdict.verdict === "insufficient") return base;
-
-    // A model can only return a verdict for the evidence it was given, so
-    // insist on that link before the verdict is allowed to become state.
-    // Without it the row was persisted with `matchedFiles: null` and an empty
-    // `commitSha`, which is a violation no later pass could ever attribute to a
-    // commit or a file. Such a result is downgraded back to the deterministic
-    // "insufficient" it came from: an unattributable verdict is a false-clean
-    // claim, so it must be visible as an undecided rule, not stored.
-    if (verdict.verdict === "violated" && !hasAttributableBasis(base, verdict)) {
-      return base;
-    }
-
-    return {
-      ...base,
-      foundationId,
-      verdict: verdict.verdict,
-      method: "ai",
-      summary: verdict.summary,
-      evidence: attributableEvidence(base, verdict, considered),
-    };
-  } catch {
+  } catch (cause) {
+    // This is the whole point of the log line. Every one of these failures
+    // produces the same verdict - a plain `insufficient` - so without a code
+    // here an unreachable provider is indistinguishable from a model that read
+    // the evidence and had no opinion, and Layer 2 can be silently dead for
+    // weeks while every rule honestly reports "not enough signal".
+    logFoundationAi(foundationId, {
+      event: "provider_unavailable",
+      code: cause instanceof FoundationUnavailableError ? cause.code : "ai_request_failed",
+      model,
+      commitsOffered: offered.length,
+    });
     return base;
   }
+
+  // A model that read the evidence and declined is an answer, not a fault, so it
+  // is recorded as the considered outcome rather than as a failure.
+  if (!isFoundationVerdict(verdict)) {
+    // The wrapper validates its own output or throws, so a response that reaches
+    // here malformed is a defect in this module rather than a provider fault. It
+    // is logged as one, and the rule keeps the deterministic answer - the scan
+    // still must not fail over a model that cannot be understood.
+    logFoundationAi(foundationId, {
+      event: "ai_response_unusable",
+      model,
+      commitsOffered: offered.length,
+    });
+    return base;
+  }
+  if (verdict.verdict === "insufficient") {
+    logFoundationAi(foundationId, {
+      event: "model_insufficient",
+      model,
+      commitsOffered: offered.length,
+    });
+    return base;
+  }
+
+  // The prompt abbreviates every sha to seven characters, so the identifier the
+  // model returns is resolved back to a full sha among the commits it was shown.
+  // Comparing it for exact equality - which is what this did - rejected a model
+  // that followed the instruction perfectly, every time.
+  const anchor = resolveNamedCommit(
+    offered.map((c) => c.sha),
+    verdict.commitSha,
+  );
+  // Only paths that exist in the offered evidence are recorded as matched.
+  const named = (verdict.matchedFiles ?? []).filter((file) =>
+    offered.some((c) => c.changedFiles.includes(file)),
+  );
+
+  if (verdict.verdict === "violated" && !anchor && named.length === 0) {
+    logFoundationAi(foundationId, {
+      event: "attribution_refused",
+      reason: "named_no_offered_commit_or_file",
+      model,
+      commitsOffered: offered.length,
+    });
+    return base;
+  }
+
+  return {
+    ...base,
+    foundationId,
+    verdict: verdict.verdict,
+    method: "ai",
+    summary: verdict.summary,
+    evidence: attributableEvidence(base, verdict, offered, anchor, named),
+  };
 }
 
 /**
- * True when the model's verdict can be traced to a commit it was shown.
+ * Whether the wrapper handed back something that can be read as a verdict.
  *
- * The commit anchor is mandatory: it is what an auditor reads to decide
- * whether a breach really happened. The model API is metadata-only, so an
- * answer that names none of the offered commits did not come from the
- * evidence it was given and must not be persisted.
+ * `requestFoundationVerdict` returns a validated `AiFoundationVerdict` or throws,
+ * so this is not a check on the model - it is the boundary that keeps a defect on
+ * either side of it from turning an unreadable response into a failed scan.
  */
-function hasAttributableBasis(base: RuleResult, verdict: AiFoundationVerdict): boolean {
-  if (verdict.commitSha) return base.evidence.commits.some((c) => c.sha === verdict.commitSha);
-  if (verdict.matchedFiles && verdict.matchedFiles.length > 0) {
-    return verdict.matchedFiles.some((file) =>
-      base.evidence.commits.some((c) => c.changedFiles.includes(file)),
-    );
-  }
-  return false;
+function isFoundationVerdict(value: unknown): value is AiFoundationVerdict {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "verdict" in value &&
+    typeof (value as AiFoundationVerdict).verdict === "string" &&
+    "summary" in value &&
+    typeof (value as AiFoundationVerdict).summary === "string"
+  );
+}
+
+/**
+ * Record what the model did, or failed to do.
+ *
+ * Every path through the AI layer ends in the same verdict, so without this the
+ * layer is unobservable: a configured key, a revoked key, a rate limit, a hung
+ * socket and a model with a genuine opinion all look identical from the row.
+ *
+ * The Foundation row's `id`, the model, the cause code and the counts, because
+ * those are what is needed to act. No rule text, no file paths, no prompt and no
+ * provider response - the same privacy contract the undecided-rule lines in
+ * `foundation-detect-branches.ts` keep. The model id is included because it is
+ * the one setting a wrong answer is usually explained by, and it is not a
+ * secret.
+ */
+function logFoundationAi(foundationId: string, line: Record<string, unknown>): void {
+  console.warn("[foundation:ai]", JSON.stringify({ foundationId, ...line }));
 }
 
 /**
@@ -256,11 +359,16 @@ function hasAttributableBasis(base: RuleResult, verdict: AiFoundationVerdict): b
  * anchor, no files, and a summary that credited a model rather than a commit.
  * The basis is therefore derived from the commits the model actually saw, and
  * only paths that exist in those commits are recorded as matched.
+ *
+ * `offered` is the set that was sent, `anchorSha` the resolved commit, and
+ * `named` the paths that survived the check against that same set.
  */
 function attributableEvidence(
   base: RuleResult,
   verdict: AiFoundationVerdict,
-  considered: RuleEvidenceCommit[],
+  offered: RuleEvidenceCommit[],
+  anchorSha: string | null,
+  named: string[],
 ): RuleEvidence {
   // A satisfied verdict has no motivating evidence, exactly as on the
   // deterministic path: reporting the undecided window here would make a
@@ -275,20 +383,13 @@ function attributableEvidence(
     };
   }
 
-  const named = (verdict.matchedFiles ?? []).filter((file) =>
-    considered.some((c) => c.changedFiles.includes(file)),
-  );
-  // The commit anchor is what an auditor reads, so it is never left empty for
-  // a stored violation: fall back to the first offered commit that carries a
-  // file the model named.
+  // The commit anchor is what an auditor reads, so it is never left empty for a
+  // stored violation: fall back to the offered commit that carries a file the
+  // model named. Naming the commit is what makes the row attributable, so its
+  // files are the supporting set.
   const commitSha =
-    (verdict.commitSha && considered.some((c) => c.sha === verdict.commitSha) ? verdict.commitSha : "") ||
-    considered.find((c) => c.changedFiles.some((f) => named.includes(f)))?.sha ||
-    "";
-  const anchor = considered.find((c) => c.sha === commitSha);
-  // The files that support the breach are the anchor's changed files, plus any
-  // path the model named that also exists in the window. Naming the commit is
-  // what makes the row attributable, so its files are the supporting set.
+    anchorSha ?? offered.find((c) => c.changedFiles.some((f) => named.includes(f)))?.sha ?? "";
+  const anchor = offered.find((c) => c.sha === commitSha) ?? null;
   const matchedFiles = [
     ...new Set([...(anchor ? anchor.changedFiles : []), ...named]),
   ].filter(Boolean);
@@ -305,7 +406,7 @@ function attributableEvidence(
     // unattributable case the caller refuses outright.
     firstBreachCommitSha:
       base.evidence.firstBreachCommitSha &&
-      considered.some((c) => c.sha === base.evidence.firstBreachCommitSha)
+      offered.some((c) => c.sha === base.evidence.firstBreachCommitSha)
         ? base.evidence.firstBreachCommitSha
         : null,
   };
@@ -901,7 +1002,7 @@ async function notifyOwnerOfNewViolations(projectId: string, breachedRules: stri
         `${breachedRules.length} new Foundation violation${breachedRules.length === 1 ? "" : "s"} ` +
         `detected for project "${project.name}". Recent commits breach the rule${breachedRules.length === 1 ? "" : "s"} ` +
         `${rulesText}. Review the committed changes so drift is caught before it compounds.`,
-      actionUrl: `${getAppUrl()}/drift?project=${encodeURIComponent(projectId)}`,
+      actionUrl: `${getAppUrl()}${projectHref(projectId, "drift/foundation-violations")}`,
       actionLabel: "Review violations",
     });
   } catch {

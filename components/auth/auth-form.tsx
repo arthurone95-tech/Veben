@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { DEFAULT_LANDING_PATH } from "@/lib/utils/landing-path";
 import { EyeIcon, EyeOffIcon, Loader2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,7 +55,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           setError(friendlyAuthError(error.message));
           return;
         }
-        router.push("/projects");
+        router.push(DEFAULT_LANDING_PATH);
         router.refresh();
       } else {
         const { data, error } = await supabase.auth.signUp({ email, password });
@@ -63,7 +64,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           return;
         }
         if (data.session) {
-          router.push("/projects");
+          router.push(DEFAULT_LANDING_PATH);
           router.refresh();
         } else {
           setNotice("Check your email to confirm your account, then sign in.");

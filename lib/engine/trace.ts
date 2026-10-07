@@ -98,7 +98,7 @@ export async function buildTrace(
       await db
         .select()
         .from(snapshots)
-        .where(and(eq(snapshots.projectId, projectId), eq(snapshots.commitSha, commitShaArg)))
+        .where(and(eq(snapshots.projectId, projectId), eq(snapshots.commitSha, commitShaArg), eq(snapshots.source, "production")))
         .orderBy(desc(snapshots.capturedAt))
         .limit(1)
     )[0];

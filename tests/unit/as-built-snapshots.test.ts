@@ -10,6 +10,8 @@ const SNAP = (id: string, commitSha: string, capturedAt = new Date("2026-09-05T1
   commitSha,
   deploymentId: null,
   metadata: {},
+  source: "production",
+  sourceRef: null,
   capturedAt,
 });
 

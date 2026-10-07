@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { projectHref } from "@/lib/utils/project-paths";
 import {
   Tooltip,
   TooltipContent,
@@ -21,21 +22,19 @@ export function FoundationAlertsCard({
   projectId,
   violations,
   totalCount,
-  workspaceId,
 }: {
   projectId: string;
   violations: FoundationViolationView[];
   /** Distinct open violations for the project, counted independently of the
    *  commit join. */
   totalCount: number;
-  workspaceId: string | null;
 }) {
   if (violations.length === 0) return null;
 
   const hidden = Math.max(0, totalCount - violations.length);
-  const allViolationsHref = `/drift/foundation-violations?${
-    workspaceId ? `ws=${encodeURIComponent(workspaceId)}&` : ""
-  }project=${encodeURIComponent(projectId)}`;
+  // The project is in the path, so no workspace or project parameter is needed
+  // to keep the link inside this project.
+  const allViolationsHref = projectHref(projectId, "drift/foundation-violations");
 
   return (
     <Card className="border-destructive/30">
@@ -54,7 +53,10 @@ export function FoundationAlertsCard({
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2">
                   <Tooltip>
-                    <TooltipTrigger render={<p className="truncate text-sm font-medium">{v.rule}</p>} />
+                    <TooltipTrigger
+                      id={`foundation-rule-${v.id}`}
+                      render={<p className="truncate text-sm font-medium">{v.rule}</p>}
+                    />
                     <TooltipContent side="top" align="start" className="max-w-sm">
                       {v.rule}
                     </TooltipContent>

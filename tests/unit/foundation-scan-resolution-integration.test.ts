@@ -66,11 +66,27 @@ vi.mock("@/lib/db/schema", () => ({
 vi.mock("@/lib/supabase/admin", () => ({ getUserEmailById: vi.fn(async () => "o@example.com") }));
 vi.mock("@/lib/email/templates", () => ({ sendSystemAlertEmail: vi.fn(async () => ({ ok: true })) }));
 vi.mock("@/lib/utils/app-url", () => ({ getAppUrl: () => "https://veben.app" }));
-vi.mock("@/lib/ai/foundation", () => ({
-  isFoundationNvidiaConfigured: vi.fn(() => false),
-  requestFoundationVerdict: vi.fn(),
-  resolveFoundationNvidiaConfig: vi.fn(() => null),
-}));
+// Spreads the real module so the pure helpers (`selectCommitsForFoundationAi`,
+// `resolveNamedCommit`) and the error class stay real. Replacing the module
+// wholesale left the engine calling exports that were simply absent, which
+// surfaced as a failed scan rather than as a missing mock - the failure mode this
+// file exists to rule out.
+vi.mock("@/lib/ai/foundation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/foundation")>();
+  return {
+    ...actual,
+    isFoundationNvidiaConfigured: vi.fn(() => false),
+    requestFoundationVerdict: vi.fn(),
+    // "Not configured" modelled faithfully: a real config with no key, which is
+    // what the resolver returns when NVIDIA_FOUNDATION_API_KEY is absent.
+    resolveFoundationNvidiaConfig: vi.fn(() => ({
+      provider: "nvidia",
+      baseUrl: "https://integrate.api.nvidia.com/v1",
+      model: "nvidia/nemotron-3-super-120b-a12b",
+      apiKey: "",
+    })),
+  };
+});
 vi.mock("@/lib/engine/foundation-resolution", () => ({ runFoundationResolutionPass: runPass }));
 
 // Detection is now repository-wide and would otherwise reach GitHub from here.

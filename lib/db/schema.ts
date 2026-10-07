@@ -203,16 +203,42 @@ export const foundationViolationEvents = pgTable(
     index("foundation_violation_events_project_idx").on(t.projectId, t.createdAt),
   ],
 );
-export const snapshots = pgTable("snapshots", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  projectId: uuid("project_id")
-    .notNull()
-    .references(() => projects.id),
-  commitSha: text("commit_sha").notNull(),
-  deploymentId: text("deployment_id"),
-  metadata: jsonb("metadata"),
-  capturedAt: timestamp("captured_at").defaultNow().notNull(),
-});
+/**
+ * A capture is taken from one of two sources (docs/14 #105):
+ *
+ *   production  the canonical source of truth. Every canonical reader
+ *               (As-Built, Deviation, Drift, Inspect, History, Foundation) reads
+ *               production snapshots only.
+ *   inspection  an explicitly selected, request-scoped analysis of another ref.
+ *               It is stored with the ref it came from and is never allowed to
+ *               become the project's latest production state.
+ *
+ * Existing rows default to `production`, so the migration that adds these
+ * columns is additive and canonical reads keep their exact prior meaning.
+ */
+export const snapshots = pgTable(
+  "snapshots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    commitSha: text("commit_sha").notNull(),
+    deploymentId: text("deployment_id"),
+    metadata: jsonb("metadata"),
+    /** `production` | `inspection`. Canonical reads filter to `production`. */
+    source: text("source").notNull().default("production"),
+    /** The explicit inspection ref this capture came from. Null for production. */
+    sourceRef: text("source_ref"),
+    capturedAt: timestamp("captured_at").defaultNow().notNull(),
+  },
+  (t) => [
+    // The canonical "latest production snapshot" read and the inspection
+    // "latest snapshot for this ref" read both filter project + source (and,
+    // for inspection, sourceRef is carried by the row but resolved after).
+    index("snapshots_project_source_captured_idx").on(t.projectId, t.source, t.capturedAt),
+  ],
+);
 
 /** Normalized commit metadata for a project (Phase 2 As-Built / Inspect). */
 export const commits = pgTable(

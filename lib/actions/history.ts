@@ -173,7 +173,7 @@ export async function getProjectHistoryAction(
       })
       .from(deviations)
       .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
-      .where(eq(snapshots.projectId, projectId))
+      .where(and(eq(snapshots.projectId, projectId), eq(snapshots.source, "production")))
       .orderBy(desc(snapshots.capturedAt))
       .limit(limit),
 

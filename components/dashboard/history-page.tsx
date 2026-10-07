@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
-  ActivityIcon,
   ArrowUpIcon,
   ChevronDownIcon,
   GitCommitIcon,
@@ -20,39 +19,22 @@ import { cn } from "cn";
 import {
   Button,
 } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/shared/empty-state";
-import { ProjectPicker } from "@/components/dashboard/project-picker";
-import { usePersistedProject } from "@/components/dashboard/use-persisted-project";
 import { StatusBanner } from "@/components/shared/status-banner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HistoryEvent } from "@/lib/actions/history";
 import { createInspectionAction } from "@/lib/actions/inspect";
+import { projectHref } from "@/lib/utils/project-paths";
 
 export function HistoryPage({
-  projects,
   projectId,
   history,
-  hasWorkspace,
-  workspaceId,
 }: {
-  projects: { id: string; name: string }[];
   projectId: string | null;
   history: HistoryEvent[];
-  hasWorkspace: boolean;
-  workspaceId: string | null;
 }) {
   const router = useRouter();
-  // Fix: Explicitly type the basePath to avoid TypeScript issues
-  const basePath: "/blueprint" | "/drift" | "/as-built" | "/history" = "/history";
-  usePersistedProject({ projects, projectId, basePath });
   const [filter, setFilter] = React.useState<HistoryFilter>("all");
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -73,7 +55,7 @@ export function HistoryPage({
       // In a real implementation, we would refetch the data
       // For now, we'll just refresh the page
       router.refresh();
-    } catch (err) {
+    } catch {
       setError("Failed to load history");
     } finally {
       setLoading(false);
@@ -82,45 +64,33 @@ export function HistoryPage({
 
   // Handler functions for navigation
   const handleInspect = (deviationId: string | null, inspectionId: string) => {
-    if (!projectId || !workspaceId) return;
-    // Navigate to inspection detail page
-    const params = new URLSearchParams({
-      ws: workspaceId,
-      project: projectId,
-      inspection: inspectionId,
-    });
-    router.push(`/drift/inspect?${params.toString()}`);
+    if (!projectId) return;
+    // The project is in the path, so only the record being opened is a parameter.
+    router.push(`${projectHref(projectId, "inspect")}?inspection=${encodeURIComponent(inspectionId)}`);
   };
 
   const [creatingInspection, setCreatingInspection] = React.useState<string | null>(null);
 
   const handleInspectDeviation = async (deviationId: string | null) => {
-    if (!projectId || !workspaceId || !deviationId) return;
+    if (!projectId || !deviationId) return;
     if (creatingInspection) return;
     setCreatingInspection(deviationId);
     try {
       const result = await createInspectionAction(projectId, deviationId);
       if (!result.ok) return;
-      const params = new URLSearchParams({
-        ws: workspaceId,
-        project: projectId,
-        inspection: result.inspection.id,
-      });
-      router.push(`/drift/inspect?${params.toString()}`);
+      router.push(
+        `${projectHref(projectId, "inspect")}?inspection=${encodeURIComponent(result.inspection.id)}`,
+      );
     } finally {
       setCreatingInspection(null);
     }
   };
 
   const handleViewRevisionDiff = (revisionId: string) => {
-    if (!projectId || !workspaceId) return;
-    // Navigate to revision diff page
-    const params = new URLSearchParams({
-      ws: workspaceId,
-      project: projectId,
-      revision: revisionId,
-    });
-    router.push(`/blueprint/diff?${params.toString()}`);
+    if (!projectId) return;
+    router.push(
+      `${projectHref(projectId, "blueprint/diff")}?revision=${encodeURIComponent(revisionId)}`,
+    );
   };
 
   const filteredHistory = history.filter((event) => {
@@ -128,21 +98,10 @@ export function HistoryPage({
     return event.type === filter;
   });
 
-  if (!hasWorkspace) {
-    return (
-      <EmptyState
-        icon={<HistoryIcon className="size-6" />}
-        title="No workspace yet"
-        description="Create a workspace and a project to start viewing history."
-      />
-    );
-  }
-
   if (!projectId) {
     return (
       <div className="space-y-6">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">History</h1>
-        <ProjectPicker projects={projects} value={null} basePath={basePath} />
         <EmptyState
           icon={<HistoryIcon className="size-6" />}
           title="Select a project"
@@ -236,7 +195,6 @@ export function HistoryPage({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <ProjectPicker projects={projects} value={projectId} basePath={basePath} />
       </div>
 
       {error ? <StatusBanner tone="error">{error}</StatusBanner> : null}

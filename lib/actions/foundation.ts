@@ -336,7 +336,7 @@ export async function getFoundationViolationsPageAction(
     db
       .select({ id: snapshots.id })
       .from(snapshots)
-      .where(eq(snapshots.projectId, projectId))
+      .where(and(eq(snapshots.projectId, projectId), eq(snapshots.source, "production")))
       .limit(1),
   ]);
 
@@ -867,7 +867,7 @@ export async function runFoundationResolutionShadowAction(
   const [snapshot] = await db
     .select({ id: snapshots.id })
     .from(snapshots)
-    .where(eq(snapshots.projectId, projectId))
+    .where(and(eq(snapshots.projectId, projectId), eq(snapshots.source, "production")))
     .orderBy(desc(snapshots.capturedAt))
     .limit(1);
   if (!snapshot) return { state: "unscanned" };
