@@ -38,7 +38,14 @@ const THEMED_SCROLL_AREA =
  * sessionStorage for the Blueprint editor to prefill as an editable draft.
  * Never modifies or locks the Blueprint.
  */
-export function SuggestRevision({ projectId }: { projectId: string }) {
+export function SuggestRevision({
+  projectId,
+  className,
+}: {
+  projectId: string;
+  /** Layout classes for the trigger button; it no longer forces full width. */
+  className?: string;
+}) {
   const router = useRouter();
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [generating, setGenerating] = React.useState(false);
@@ -81,7 +88,7 @@ export function SuggestRevision({ projectId }: { projectId: string }) {
       <Button
         ref={triggerRef}
         variant="secondary"
-        className="w-full"
+        className={className}
         onClick={handleSuggest}
         disabled={generating}
       >

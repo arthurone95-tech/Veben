@@ -23,12 +23,12 @@ import {
 } from "recharts";
 import { syncProjectAction, type CommitRow, type DriftView } from "@/lib/actions/sync";
 import { createInspectionAction } from "@/lib/actions/inspect";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
-import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { FoundationAlertsCard } from "@/components/drift/foundation-alerts-card";
 import { SuggestRevision } from "@/components/drift/suggest-revision";
@@ -39,6 +39,29 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+/** Column template shared by the commit list header and its rows so they align.
+ *  Below `md` the rows fall back to a wrapping flex layout. */
+const COMMIT_GRID =
+  "md:grid md:grid-cols-[6rem_4.5rem_minmax(0,1fr)_9rem_2rem] md:items-center md:gap-3";
+
+const BAND_TEXT: Record<string, string> = {
+  aligned: "text-on-track",
+  minor: "text-deviation",
+  major: "text-destructive",
+};
+
+const BAND_DOT: Record<string, string> = {
+  aligned: "var(--on-track)",
+  minor: "var(--deviation)",
+  major: "var(--destructive)",
+};
+
+const BAND_LABELS: Record<string, string> = {
+  aligned: "Aligned",
+  minor: "Minor drift",
+  major: "Major drift",
+};
 
 export function DriftDashboard({
   projectId,
@@ -106,7 +129,12 @@ export function DriftDashboard({
   if (!projectId) {
     return (
       <div className="space-y-6">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+        <header className="space-y-1">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+          <p className="text-sm text-muted-foreground">
+            How far the implementation has moved from the Blueprint.
+          </p>
+        </header>
         <EmptyState
           icon={<ActivityIcon className="size-6" />}
           title="Select a project"
@@ -119,10 +147,18 @@ export function DriftDashboard({
   if (!drift) {
     return (
       <div className="space-y-6" aria-busy="true" data-testid="drift-loading">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
-        <div className="space-y-4" aria-hidden="true">
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-64 w-full" />
+        <header className="space-y-1">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+          <p className="text-sm text-muted-foreground">
+            How far the implementation has moved from the Blueprint.
+          </p>
+        </header>
+        <div className="space-y-6" aria-hidden="true">
+          <div className="grid gap-6 lg:grid-cols-3">
+            <Skeleton className="h-56 w-full rounded-xl lg:col-span-1" />
+            <Skeleton className="h-56 w-full rounded-xl lg:col-span-2" />
+          </div>
+          <Skeleton className="h-64 w-full rounded-xl" />
         </div>
       </div>
     );
@@ -133,6 +169,8 @@ export function DriftDashboard({
     label: new Date(h.at).toLocaleDateString(),
     score: Math.round(h.score * 100),
   }));
+
+  const commitsEmpty = drift.commits.length === 0 && drift.latestScore === null;
 
   const states: React.ReactNode[] = [];
   if (drift.blueprintVersion === null) {
@@ -146,7 +184,7 @@ export function DriftDashboard({
       />,
     );
   }
-  if (drift.commits.length === 0 && drift.latestScore === null) {
+  if (commitsEmpty) {
     states.push(
       <EmptyState
         key="commits"
@@ -175,62 +213,86 @@ export function DriftDashboard({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
-      </div>
+      {/* Page header: the page's one primary action lives here. When the
+          empty state below already offers Sync, the header button is hidden
+          so it is never shown twice. */}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">Drift</h1>
+          <p className="text-sm text-muted-foreground">
+            How far the implementation has moved from the Blueprint.
+          </p>
+        </div>
+        {drift.githubConnected && !commitsEmpty ? (
+          <Button onClick={handleSync} disabled={syncing || drift.blueprintVersion === null}>
+            {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+            {syncing ? "Syncing…" : "Sync now"}
+          </Button>
+        ) : null}
+      </header>
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
       {states.length > 0 && !drift.latestScore ? <div className="space-y-4">{states}</div> : null}
 
-<FoundationAlertsCard
-        projectId={projectId}
-        violations={drift.violations}
-        totalCount={drift.violationsTotal}
-      />
-
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-1">
-          <CardHeader>
-            <CardTitle className="text-lg font-medium">Deviation Score</CardTitle>
-            <CardDescription>Blueprint v{drift.blueprintVersion ?? "—"} as reference</CardDescription>
+          <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+            <div className="space-y-1">
+              <CardTitle className="text-base font-semibold">Deviation score</CardTitle>
+              <CardDescription>
+                {drift.blueprintVersion === null
+                  ? "No Blueprint locked"
+                  : `Measured against Blueprint v${drift.blueprintVersion}`}
+              </CardDescription>
+            </div>
+            {/* The band lives here, on its own, so the score is never repeated. */}
+            {drift.latestScore !== null && drift.band ? (
+              <Badge
+                variant="outline"
+                className={cn("shrink-0 gap-1.5", BAND_TEXT[drift.band] ?? "")}
+                data-testid="deviation-band"
+              >
+                <span
+                  className="size-1.5 shrink-0 rounded-full"
+                  aria-hidden
+                  style={{ backgroundColor: BAND_DOT[drift.band] ?? "var(--muted-foreground)" }}
+                />
+                {BAND_LABELS[drift.band] ?? "Not scored"}
+              </Badge>
+            ) : null}
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="space-y-4">
             {drift.latestScore === null || !drift.band ? (
-              <div className="flex items-center gap-3">
-                <Skeleton className="h-12 w-32" />
-              </div>
+              <p className="text-sm text-muted-foreground">
+                No score yet. Sync this project to measure drift.
+              </p>
             ) : (
-              <>
-                <p className="font-sans text-3xl font-semibold tracking-tight">{percent}%</p>
-                <DeviationBadge band={drift.band} score={drift.latestScore} />
+              <div className="space-y-2">
+                <p className="font-sans text-4xl font-semibold tracking-tight tabular-nums text-foreground">
+                  {percent}%
+                </p>
                 <p className="text-sm text-muted-foreground">
                   {drift.thresholdExceeded
                     ? "Major drift threshold crossed — inspect required."
                     : "Below the major drift threshold."}
                 </p>
-              </>
+              </div>
             )}
-            {drift.githubConnected ? (
-              <Button
-                onClick={handleSync}
-                disabled={syncing || drift.blueprintVersion === null}
-                className="w-full"
-              >
-                {syncing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-                {syncing ? "Syncing…" : "Sync now"}
-              </Button>
-            ) : null}
-            {drift.latestDeviationId ? (
-              <TraceLauncher
-                projectId={projectId}
-                deviationId={drift.latestDeviationId}
-                className={cn(drift.thresholdExceeded && "border-deviation/40 text-deviation")}
-              >
-                {drift.thresholdExceeded ? "Inspect major drift" : "Inspect deviation"}
-              </TraceLauncher>
-            ) : null}
-            {drift.thresholdExceeded && drift.blueprintContent ? (
-              <SuggestRevision projectId={projectId} />
+            {drift.latestDeviationId || (drift.thresholdExceeded && drift.blueprintContent) ? (
+              <div className="flex flex-wrap gap-2">
+                {drift.latestDeviationId ? (
+                  <TraceLauncher
+                    projectId={projectId}
+                    deviationId={drift.latestDeviationId}
+                    className={cn("flex-1", drift.thresholdExceeded && "border-deviation/40 text-deviation")}
+                  >
+                    {drift.thresholdExceeded ? "Inspect major drift" : "Inspect deviation"}
+                  </TraceLauncher>
+                ) : null}
+                {drift.thresholdExceeded && drift.blueprintContent ? (
+                  <SuggestRevision projectId={projectId} className="flex-1" />
+                ) : null}
+              </div>
             ) : null}
             {drift.deviationMethod === "lexical" ? (
               <p className="text-xs text-muted-foreground">Comparisons use basic lexical fallback.</p>
@@ -240,7 +302,7 @@ export function DriftDashboard({
 
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle className="text-lg font-medium">Trend</CardTitle>
+            <CardTitle className="text-base font-semibold">Trend</CardTitle>
             <CardDescription>Deviation over recent syncs</CardDescription>
           </CardHeader>
           <CardContent>
@@ -292,10 +354,20 @@ export function DriftDashboard({
         </Card>
       </div>
 
+      <FoundationAlertsCard
+        projectId={projectId}
+        violations={drift.violations}
+        totalCount={drift.violationsTotal}
+      />
+
       <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-lg font-medium">Recent Commits</CardTitle>
-          <span className="text-sm text-muted-foreground">{drift.commits.length} latest</span>
+        <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+          <div className="space-y-1">
+            <CardTitle className="text-base font-semibold">Recent commits</CardTitle>
+            {drift.commits.length > 0 ? (
+              <CardDescription>{drift.commits.length} latest</CardDescription>
+            ) : null}
+          </div>
         </CardHeader>
         <CardContent>
           {drift.commits.length === 0 ? (
@@ -357,55 +429,75 @@ function CommitList({
   }
 
   return (
-    <ul className="divide-y divide-border">
-      {rows.map((c) => {
-        const band = c.band;
-        const inspectable = band !== "aligned" && band !== "none";
-        const busyRow = opening === c.sha || (opening !== null && opening !== c.sha);
-        return (
-          <li key={c.sha ?? c.message} className="flex items-center gap-3 py-2.5">
-            <span
-              className="size-2 shrink-0 rounded-full"
-              style={{
-                backgroundColor:
-                  band === "aligned"
-                    ? "var(--on-track)"
-                    : band === "minor"
-                      ? "var(--deviation)"
-                      : band === "major"
-                        ? "var(--destructive)"
-                        : "var(--muted-foreground)",
-              }}
-            />
-            <span className="w-16 shrink-0 font-mono text-xs text-muted-foreground">
-              {c.sha.slice(0, 7)}
-            </span>
-            <Tooltip>
-              <TooltipTrigger
-                render={<span className="min-w-0 flex-1 truncate text-sm">{c.message}</span>}
-              />
-              <TooltipContent side="top" align="start" className="max-w-sm">
-                {c.message}
-              </TooltipContent>
-            </Tooltip>
-            <span className="shrink-0 text-xs text-muted-foreground">{c.author}</span>
-            {inspectable ? (
-              <span className="shrink-0">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  onClick={() => openInspect(c.sha)}
-                  disabled={busyRow}
-                  aria-label={`Inspect commit ${c.sha.slice(0, 7)}`}
-                  title={`Inspect commit ${c.sha.slice(0, 7)}`}
-                >
-                  {opening === c.sha ? <Loader2Icon className="animate-spin" /> : <SearchCheckIcon />}
-                </Button>
+    <div>
+      <div
+        className={`-mx-2 hidden border-b border-border px-2 pb-2 text-xs font-medium text-muted-foreground ${COMMIT_GRID}`}
+        aria-hidden
+      >
+        <span>State</span>
+        <span>Commit</span>
+        <span>Message</span>
+        <span>Author</span>
+        <span />
+      </div>
+      <ul className="divide-y divide-border">
+        {rows.map((c) => {
+          const band = c.band;
+          const inspectable = band !== "aligned" && band !== "none";
+          const busyRow = opening === c.sha || (opening !== null && opening !== c.sha);
+          return (
+            <li
+              key={c.sha ?? c.message}
+              className={`-mx-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-3 text-sm transition-colors hover:bg-muted/40 ${COMMIT_GRID}`}
+            >
+              {/* The state is written out, not carried by colour alone. */}
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span
+                  className="size-2 shrink-0 rounded-full"
+                  aria-hidden
+                  style={{
+                    backgroundColor:
+                      band === "aligned"
+                        ? "var(--on-track)"
+                        : band === "minor"
+                          ? "var(--deviation)"
+                          : band === "major"
+                            ? "var(--destructive)"
+                            : "var(--muted-foreground)",
+                  }}
+                />
+                {BAND_LABELS[band] ?? "Not scored"}
               </span>
-            ) : null}
-          </li>
-        );
-      })}
-    </ul>
+              <span className="font-mono text-xs text-muted-foreground">{c.sha.slice(0, 7)}</span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="min-w-0 flex-1 basis-40 truncate md:basis-auto">{c.message}</span>
+                  }
+                />
+                <TooltipContent side="top" align="start" className="max-w-sm">
+                  {c.message}
+                </TooltipContent>
+              </Tooltip>
+              <span className="truncate text-xs text-muted-foreground">{c.author}</span>
+              <span className="ml-auto flex md:ml-0 md:justify-end">
+                {inspectable ? (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    onClick={() => openInspect(c.sha)}
+                    disabled={busyRow}
+                    aria-label={`Inspect commit ${c.sha.slice(0, 7)}`}
+                    title={`Inspect commit ${c.sha.slice(0, 7)}`}
+                  >
+                    {opening === c.sha ? <Loader2Icon className="animate-spin" /> : <SearchCheckIcon />}
+                  </Button>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

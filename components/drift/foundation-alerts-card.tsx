@@ -1,6 +1,6 @@
 "use client";
 
-import { FileTextIcon, SearchCheckIcon, ShieldAlertIcon } from "lucide-react";
+import { SearchCheckIcon, ShieldAlertIcon } from "lucide-react";
 import type { FoundationViolationView } from "@/lib/actions/sync";
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+/** Most file names listed in the files tooltip before it says "and N more". */
+const FILE_TOOLTIP_LIMIT = 10;
 
 /** Drift: open Foundation breaches, above the hero grid (docs/16 §5). The card
  *  renders the preview it is given; when the project has more open violations
@@ -37,19 +40,33 @@ export function FoundationAlertsCard({
   const allViolationsHref = projectHref(projectId, "drift/foundation-violations");
 
   return (
-    <Card className="border-destructive/30">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg font-medium">
-          <ShieldAlertIcon className="size-4 text-destructive" />
-          Foundation alerts
-        </CardTitle>
-        <CardDescription>Non-negotiable constraints that recent commits breached.</CardDescription>
+    <Card className="border-l-2 border-l-destructive">
+      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+        <div className="space-y-1">
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <ShieldAlertIcon className="size-4 text-destructive" aria-hidden />
+            Foundation alerts
+            <Badge variant="destructive" className="tabular-nums">
+              {Math.max(totalCount, violations.length)}
+            </Badge>
+          </CardTitle>
+          <CardDescription>Non-negotiable constraints that recent commits breached.</CardDescription>
+        </div>
+        {hidden > 0 ? (
+          <Button
+            nativeButton={false}
+            render={<a href={allViolationsHref} data-testid="see-all-violations" />}
+            size="sm"
+            variant="ghost"
+          >
+            See all violations
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent>
         <ul className="divide-y divide-border" data-testid="foundation-alerts-list">
           {violations.map((v) => (
-            <li key={v.id} className="flex items-start gap-3 py-2.5">
-              <span className="mt-1.5 size-2 shrink-0 rounded-full bg-destructive" aria-hidden />
+            <li key={v.id} className="flex items-start gap-3 py-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2">
                   <Tooltip>
@@ -61,71 +78,77 @@ export function FoundationAlertsCard({
                       {v.rule}
                     </TooltipContent>
                   </Tooltip>
-                  <span className="ml-auto shrink-0">
-                    <Badge variant="destructive" className="uppercase">
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <Badge variant="destructive" className="capitalize">
                       {v.verdict ?? "violated"}
                     </Badge>
                     {v.method === "ai" ? (
-                      <span className="ml-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                        AI
-                      </span>
+                      <span className="text-[11px] font-medium text-muted-foreground">AI</span>
                     ) : null}
                   </span>
                 </div>
-                <p className="text-xs text-muted-foreground">{v.summary || `Breached the rule "${v.rule}".`}</p>
-                {v.matchedFiles.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {v.matchedFiles.slice(0, 3).map((file) => (
-                      <Tooltip key={file}>
-                        <TooltipTrigger
-                          render={
-                            <span className="inline-flex max-w-48 items-center gap-1 truncate rounded border border-destructive/30 px-1.5 py-0.5 font-mono text-[11px] text-destructive/90">
-                              <FileTextIcon className="size-3 shrink-0" />
-                              {file}
-                            </span>
-                          }
-                        />
-                        <TooltipContent side="bottom" align="start" className="max-w-sm break-all">
-                          {file}
-                        </TooltipContent>
-                      </Tooltip>
-                    ))}
-                    {v.matchedFiles.length > 3 ? (
-                      <span className="text-[11px] text-muted-foreground">
-                        +{v.matchedFiles.length - 3} more
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-                {v.commitSha ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <p className="truncate font-mono text-xs text-muted-foreground">
-                          {v.commitSha.slice(0, 7)}
-                          {v.commitMessage ? ` — ${v.commitMessage}` : ""}
-                        </p>
-                      }
-                    />
-                    <TooltipContent side="top" align="start" className="max-w-sm">
-                      {v.commitMessage
-                        ? `${v.commitSha.slice(0, 7)} — ${v.commitMessage}`
-                        : v.commitSha.slice(0, 7)}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : null}
-                {/* The commit above is the newest one still breaching, not the
-                    one that introduced the breach, so it is labelled rather
-                    than left to read as the breach commit. */}
-                {v.firstCommitSha && v.firstCommitSha !== v.commitSha ? (
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    First breached at {v.firstCommitSha.slice(0, 7)}
-                  </p>
-                ) : null}
+                <p className="line-clamp-2 text-sm text-muted-foreground">
+                  {v.summary || `Breached the rule "${v.rule}".`}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  {v.commitSha ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span className="max-w-64 truncate">
+                            <span className="font-mono">{v.commitSha.slice(0, 7)}</span>
+                            {v.commitMessage ? ` ${v.commitMessage}` : ""}
+                          </span>
+                        }
+                      />
+                      <TooltipContent side="top" align="start" className="max-w-sm">
+                        {v.commitMessage
+                          ? `${v.commitSha.slice(0, 7)} — ${v.commitMessage}`
+                          : v.commitSha.slice(0, 7)}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                  {/* The commit above is the newest one still breaching, not the
+                      one that introduced the breach, so it is labelled rather
+                      than left to read as the breach commit. */}
+                  {v.firstCommitSha && v.firstCommitSha !== v.commitSha ? (
+                    <span>
+                      First breached at <span className="font-mono">{v.firstCommitSha.slice(0, 7)}</span>
+                    </span>
+                  ) : null}
+                  {v.matchedFiles.length > 0 ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span
+                            tabIndex={0}
+                            className="cursor-default underline decoration-dotted underline-offset-4"
+                          >
+                            {v.matchedFiles.length} {v.matchedFiles.length === 1 ? "file" : "files"}
+                          </span>
+                        }
+                      />
+                      <TooltipContent side="bottom" align="start" className="max-w-sm">
+                        <ul className="space-y-0.5 font-mono text-[11px] break-all">
+                          {v.matchedFiles.slice(0, FILE_TOOLTIP_LIMIT).map((file) => (
+                            <li key={file}>{file}</li>
+                          ))}
+                          {v.matchedFiles.length > FILE_TOOLTIP_LIMIT ? (
+                            <li className="font-sans">
+                              and {v.matchedFiles.length - FILE_TOOLTIP_LIMIT} more
+                            </li>
+                          ) : null}
+                        </ul>
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                </div>
               </div>
-              <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(v.createdAt)}</span>
-              {v.commitSha ? (
-                <span className="shrink-0">
+              <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">
+                {relativeTime(v.createdAt)}
+              </span>
+              <span className="w-8 shrink-0">
+                {v.commitSha ? (
                   <TraceLauncher
                     projectId={projectId}
                     commitSha={v.commitSha}
@@ -135,28 +158,16 @@ export function FoundationAlertsCard({
                   >
                     <SearchCheckIcon />
                   </TraceLauncher>
-                </span>
-              ) : null}
+                ) : null}
+              </span>
             </li>
           ))}
         </ul>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">
-            {hidden > 0
-              ? `Showing ${violations.length} of ${totalCount} open violations.`
-              : "Independent of the deviation score."}
-          </p>
-          {hidden > 0 ? (
-            <Button
-              nativeButton={false}
-              render={<a href={allViolationsHref} data-testid="see-all-violations" />}
-              size="sm"
-              variant="ghost"
-            >
-              See all violations
-            </Button>
-          ) : null}
-        </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          {hidden > 0
+            ? `Showing ${violations.length} of ${totalCount} open violations.`
+            : "Independent of the deviation score."}
+        </p>
       </CardContent>
     </Card>
   );

@@ -8,7 +8,6 @@ import {
   BugIcon,
   RefreshCwIcon,
   Loader2Icon,
-  Maximize2Icon,
 } from "lucide-react";
 import {
   captureAsBuiltAction,
@@ -25,7 +24,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBanner } from "@/components/shared/status-banner";
@@ -33,17 +31,87 @@ import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { TraceLauncher } from "@/components/inspect/trace-launcher";
 import { projectHref } from "@/lib/utils/project-paths";
 import {
+  DEPLOYMENT_GRID,
   DeploymentListItem,
   RuntimeErrorListItem,
+  SNAPSHOT_GRID,
   SnapshotListItem,
+  StateBadge,
 } from "@/components/as-built/as-built-rows";
 
-/** Default number of rows shown per container; expand opens the full list. */
+/** Default number of rows shown per container; "View all" opens the full list. */
 export const AS_BUILT_LIMITS = {
   snapshots: 8,
   runtimeErrors: 5,
   deployments: 6,
 } as const;
+
+const SOURCE_OPTIONS = [
+  { value: "production", label: "Production" },
+  { value: "inspection", label: "Ref capture" },
+] as const;
+
+/** Consistent card shell for the three list sections. */
+function SectionCard({
+  title,
+  icon,
+  total,
+  shown,
+  href,
+  viewAllLabel,
+  className,
+  children,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  total: number;
+  shown: number;
+  href: string;
+  viewAllLabel: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card className={className}>
+      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+        <div className="space-y-1">
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">
+            <span className="text-muted-foreground" aria-hidden>
+              {icon}
+            </span>
+            {title}
+          </CardTitle>
+          {total > 0 ? (
+            <CardDescription>
+              {total > shown ? `Showing ${shown} of ${total}` : `${total} in total`}
+            </CardDescription>
+          ) : null}
+        </div>
+        {total > shown ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            nativeButton={false}
+            render={<a href={href} />}
+            aria-label={viewAllLabel}
+          >
+            View all
+          </Button>
+        ) : null}
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
+}
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 bg-card px-4 py-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-1 flex min-h-6 items-center text-sm font-medium">{children}</dd>
+    </div>
+  );
+}
 
 export function AsBuiltDashboard({
   projectId,
@@ -169,7 +237,12 @@ export function AsBuiltDashboard({
   if (!projectId) {
     return (
       <div className="space-y-6">
-        <h1 className="font-sans text-2xl font-semibold tracking-tight">As-Built</h1>
+        <header className="space-y-1">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">As-Built</h1>
+          <p className="text-sm text-muted-foreground">
+            What is actually live, deployed and running.
+          </p>
+        </header>
         <EmptyState
           icon={<BoxesIcon className="size-6" />}
           title="Select a project"
@@ -180,98 +253,115 @@ export function AsBuiltDashboard({
   }
   if (!asBuilt) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-64 w-full" />
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-40" />
+          <Skeleton className="h-4 w-72" />
+        </div>
+        <Skeleton className="h-20 w-full rounded-xl" />
+        <Skeleton className="h-44 w-full rounded-xl" />
+        <Skeleton className="h-72 w-full rounded-xl" />
       </div>
     );
   }
 
   const capture = asBuilt.capture;
+  const isRef = asBuilt.source === "inspection";
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Page header */}
+      <header className="space-y-1">
         <h1 className="font-sans text-2xl font-semibold tracking-tight">As-Built</h1>
-        <div className="flex items-center gap-2">
-          <Button onClick={handleCapture} disabled={capturing}>
+        <p className="text-sm text-muted-foreground">
+          What is actually live, deployed and running for this project.
+        </p>
+      </header>
+
+      {/* Capture controls: the source choice and the action that uses it live together */}
+      <section
+        aria-label="Capture"
+        className="rounded-xl border border-border bg-card p-4"
+      >
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm font-medium">Capture source</span>
+              <div
+                className="inline-flex rounded-lg bg-muted p-0.5"
+                role="group"
+                aria-label="Capture source"
+              >
+                {SOURCE_OPTIONS.map((option) => {
+                  const active = sourceMode === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setSourceMode(option.value)}
+                      aria-pressed={active}
+                      className={`rounded-md px-3 py-1 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        active
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {sourceMode === "inspection" ? (
+                <Select value={selectedRef} onValueChange={(v) => setSelectedRef(v ?? "")}>
+                  <SelectTrigger
+                    className="w-full sm:w-60"
+                    aria-label="Select a branch or ref"
+                    disabled={branchesStatus === "loading"}
+                  >
+                    <SelectValue
+                      placeholder={branchesStatus === "loading" ? "Loading branches…" : "Select a branch"}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {refOptions.length === 0 ? (
+                      <SelectItem value="__none" disabled>
+                        No branches available
+                      </SelectItem>
+                    ) : (
+                      refOptions.map((name) => (
+                        <SelectItem key={name} value={name}>
+                          {name}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
+              ) : null}
+            </div>
+            {sourceMode === "inspection" && branchesStatus === "error" ? (
+              <p role="alert" className="text-sm text-destructive">
+                {branchesError}
+              </p>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {sourceMode === "inspection"
+                  ? "Analyses one branch for this request only. It never changes production."
+                  : "Canonical production state, captured from the repository default branch."}
+              </p>
+            )}
+          </div>
+          <Button onClick={handleCapture} disabled={capturing} className="shrink-0">
             {capturing ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
             {capturing ? "Capturing…" : "Capture now"}
           </Button>
         </div>
-      </div>
+      </section>
 
       {banner ? <StatusBanner tone={banner.tone}>{banner.text}</StatusBanner> : null}
 
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Capture source</span>
-        <div className="flex overflow-hidden rounded-md border border-border" role="group" aria-label="Capture source">
-          <button
-            type="button"
-            onClick={() => setSourceMode("production")}
-            aria-pressed={sourceMode === "production"}
-            className={`px-2.5 py-1 text-xs font-medium transition-colors ${
-              sourceMode === "production"
-                ? "bg-foreground text-background"
-                : "bg-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Production / Default
-          </button>
-          <button
-            type="button"
-            onClick={() => setSourceMode("inspection")}
-            aria-pressed={sourceMode === "inspection"}
-            className={`border-l border-border px-2.5 py-1 text-xs font-medium transition-colors ${
-              sourceMode === "inspection"
-                ? "bg-foreground text-background"
-                : "bg-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Ref Capture
-          </button>
-        </div>
-        {sourceMode === "inspection" ? (
-          <>
-            <Select value={selectedRef} onValueChange={(v) => setSelectedRef(v ?? "")}>
-              <SelectTrigger
-                className="w-56"
-                aria-label="Select a branch or ref"
-                disabled={branchesStatus === "loading"}
-              >
-                <SelectValue placeholder={branchesStatus === "loading" ? "Loading branches…" : "Select a branch"} />
-              </SelectTrigger>
-              <SelectContent>
-                {refOptions.length === 0 ? (
-                  <SelectItem value="__none" disabled>
-                    No branches available
-                  </SelectItem>
-                ) : (
-                  refOptions.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {name}
-                    </SelectItem>
-                  ))
-                )}
-              </SelectContent>
-            </Select>
-            {branchesStatus === "error" ? (
-              <span className="text-xs text-destructive">{branchesError}</span>
-            ) : (
-              <span className="text-xs text-muted-foreground">Request-scoped analysis — never changes production.</span>
-            )}
-          </>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            Canonical production state. Capture uses the repository default branch.
-          </span>
-        )}
-      </div>
-
       {asBuilt.foundationBreaches > 0 ? (
         <StatusBanner tone="error">
-          {asBuilt.source === "inspection" ? (
+          {isRef ? (
             <>
               {asBuilt.foundationBreaches} Foundation breach{asBuilt.foundationBreaches === 1 ? "" : "es"} on this
               ref. Ref capture results are request-scoped and do not affect production Foundation.
@@ -288,189 +378,182 @@ export function AsBuiltDashboard({
         </StatusBanner>
       ) : null}
 
+      {/* Current state */}
       <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="text-lg font-medium">
-              {asBuilt.source === "inspection" ? `Ref capture · ${asBuilt.inspectionRef}` : "Live production"}
+        <CardHeader className="flex-col items-start gap-3 space-y-0 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <CardTitle className="text-lg font-semibold">
+              {isRef ? `Ref capture: ${asBuilt.inspectionRef}` : "Live production"}
             </CardTitle>
             <CardDescription>
               {capture
-                ? `Captured ${new Date(capture.at).toLocaleString()} · ${relativeTime(capture.at)}`
-                : asBuilt.source === "inspection"
+                ? isRef
+                  ? "Analysis of this branch only. Production is unchanged."
+                  : "The latest captured state of production."
+                : isRef
                   ? "No capture yet for this ref"
                   : "No capture yet"}
             </CardDescription>
           </div>
           {capture ? (
-            <Badge
-              variant={capture.state === "ERROR" ? "destructive" : "outline"}
-              className={capture.state === "READY" ? "text-on-track" : capture.state === "ERROR" ? "text-destructive" : ""}
-            >
-              {capture.deployed ? capture.state.toLowerCase() : "Manual capture"}
-            </Badge>
+            <div className="flex items-center gap-3">
+              <StateBadge
+                state={capture.state}
+                label={capture.deployed ? capture.state.toLowerCase() : "Manual capture"}
+              />
+              <TraceLauncher projectId={projectId} deviationId={capture.deviationId}>
+                Inspect causal trace
+              </TraceLauncher>
+            </div>
           ) : null}
         </CardHeader>
-        <CardContent className="space-y-2.5">
+        <CardContent>
           {!capture ? (
-            <>
-              <p className="text-sm text-muted-foreground">
+            <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border p-5 sm:flex-row sm:items-center sm:justify-between">
+              <p className="max-w-prose text-sm text-muted-foreground">
                 Connect GitHub, Vercel, and Sentry, then capture to see what is live.
               </p>
-              <TraceLauncher projectId={projectId} deviationId={null} className="w-full">
+              <TraceLauncher projectId={projectId} deviationId={null}>
                 Inspect latest
               </TraceLauncher>
-            </>
+            </div>
           ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 p-3">
-                <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Commit</span>
-                <span className="truncate font-mono text-sm" title={capture.commitSha}>
+            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border lg:grid-cols-4">
+              <Stat label="Commit">
+                <span className="truncate font-mono" title={capture.commitSha}>
                   {capture.commitSha.slice(0, 7)}
                 </span>
+              </Stat>
+              <Stat label="Deployment">
                 {capture.deploymentUrl ? (
-                  <a href={capture.deploymentUrl} target="_blank" rel="noreferrer" className="ml-auto truncate text-xs underline-offset-2 hover:underline">
+                  <a
+                    href={capture.deploymentUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="truncate underline-offset-2 hover:underline"
+                  >
                     {capture.deploymentUrl.replace(/^https?:\/\//, "")}
                   </a>
                 ) : capture.deployed ? (
-                  <span className="ml-auto text-xs text-muted-foreground">Deployed {relativeTime(capture.deployedAt)}</span>
-                ) : null}
-              </div>
-              {capture.deviation !== null && capture.band ? (
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">Deviation</span>
+                  <span>Deployed {relativeTime(capture.deployedAt)}</span>
+                ) : (
+                  <span className="font-normal text-muted-foreground">Not linked</span>
+                )}
+              </Stat>
+              <Stat label="Deviation">
+                {capture.deviation !== null && capture.band ? (
                   <DeviationBadge band={capture.band} score={capture.deviation} />
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">No deviation computed (Blueprint required).</p>
-              )}
-              <TraceLauncher projectId={projectId} deviationId={capture.deviationId} className="w-full">
-                Inspect causal trace
-              </TraceLauncher>
-            </>
+                ) : (
+                  <span className="font-normal text-muted-foreground" title="A Blueprint is required to compute deviation">
+                    Needs a Blueprint
+                  </span>
+                )}
+              </Stat>
+              <Stat label="Captured">
+                <span title={new Date(capture.at).toLocaleString()}>{relativeTime(capture.at)}</span>
+              </Stat>
+            </dl>
           )}
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-lg font-medium">Snapshots</CardTitle>
-            <BoxesIcon className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            {asBuilt.snapshots.length === 0 ? (
-              <EmptyState
-                icon={<BoxesIcon className="size-5" />}
-                title="No deployment yet"
-                description="Connect GitHub and capture — each capture records an As-Built snapshot here."
-              />
-            ) : (
-              <div>
-                <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                  <span className="w-2 shrink-0" aria-hidden />
-                  <span className="w-16 shrink-0">Commit</span>
-                  <span className="min-w-0 flex-1">State</span>
-                  <span className="ml-auto">Captured · Deviation</span>
-                  <span className="w-8" aria-hidden />
-                </div>
-                <ol className="divide-y divide-border">
-                  {asBuilt.snapshots.slice(0, AS_BUILT_LIMITS.snapshots).map((snapshot) => (
-                    <SnapshotListItem key={snapshot.id} snapshot={snapshot} projectId={projectId} />
-                  ))}
-                </ol>
-                <div className="mt-1 flex justify-end">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    nativeButton={false}
-                    render={<a href={expandHref("snapshots")} />}
-                    className="px-2"
-                    aria-label="View all snapshots"
-                    title="View all snapshots"
-                  >
-                    <Maximize2Icon className="size-4" />
-                  </Button>
-                </div>
+      {/* Lists */}
+      <div className="grid gap-6 xl:grid-cols-3">
+        <SectionCard
+          title="Snapshots"
+          icon={<BoxesIcon className="size-4" />}
+          total={asBuilt.snapshots.length}
+          shown={Math.min(asBuilt.snapshots.length, AS_BUILT_LIMITS.snapshots)}
+          href={expandHref("snapshots")}
+          viewAllLabel="View all snapshots"
+          className="xl:col-span-2"
+        >
+          {asBuilt.snapshots.length === 0 ? (
+            <EmptyState
+              icon={<BoxesIcon className="size-5" />}
+              title="No deployment yet"
+              description="Connect GitHub and capture — each capture records an As-Built snapshot here."
+            />
+          ) : (
+            <div>
+              <div
+                className={`-mx-2 hidden border-b border-border px-2 pb-2 text-xs font-medium text-muted-foreground ${SNAPSHOT_GRID}`}
+                aria-hidden
+              >
+                <span>State</span>
+                <span>Commit</span>
+                <span>Deployment</span>
+                <span className="text-right">Captured</span>
+                <span className="text-right">Deviation</span>
+                <span />
               </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-lg font-medium">Runtime errors</CardTitle>
-            <BugIcon className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            {asBuilt.errorGroups.length === 0 ? (
-              <EmptyState
-                icon={<BugIcon className="size-5" />}
-                title="No errors in the selected release"
-                description="Connect Sentry to trace runtime behavior per release."
-              />
-            ) : (
-              <div>
-              <ul className="divide-y divide-border">
-                {asBuilt.errorGroups.slice(0, AS_BUILT_LIMITS.runtimeErrors).map((g) => (
-                  <RuntimeErrorListItem key={g.id} error={g} projectId={projectId} />
+              <ol className="divide-y divide-border">
+                {asBuilt.snapshots.slice(0, AS_BUILT_LIMITS.snapshots).map((snapshot) => (
+                  <SnapshotListItem key={snapshot.id} snapshot={snapshot} projectId={projectId} />
                 ))}
-              </ul>
-              <div className="mt-1 flex justify-end">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  nativeButton={false}
-                  render={<a href={expandHref("runtime-errors")} />}
-                  className="px-2"
-                  aria-label="View all runtime errors"
-                  title="View all runtime errors"
-                >
-                  <Maximize2Icon className="size-4" />
-                </Button>
-              </div>
+              </ol>
             </div>
-            )}
-          </CardContent>
-        </Card>
+          )}
+        </SectionCard>
+
+        <SectionCard
+          title="Runtime errors"
+          icon={<BugIcon className="size-4" />}
+          total={asBuilt.errorGroups.length}
+          shown={Math.min(asBuilt.errorGroups.length, AS_BUILT_LIMITS.runtimeErrors)}
+          href={expandHref("runtime-errors")}
+          viewAllLabel="View all runtime errors"
+        >
+          {asBuilt.errorGroups.length === 0 ? (
+            <EmptyState
+              icon={<BugIcon className="size-5" />}
+              title="No errors in the selected release"
+              description="Connect Sentry to trace runtime behavior per release."
+            />
+          ) : (
+            <ul className="divide-y divide-border">
+              {asBuilt.errorGroups.slice(0, AS_BUILT_LIMITS.runtimeErrors).map((g) => (
+                <RuntimeErrorListItem key={g.id} error={g} projectId={projectId} />
+              ))}
+            </ul>
+          )}
+        </SectionCard>
       </div>
 
-      <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <CardTitle className="text-lg font-medium">Deployments</CardTitle>
-            <RocketIcon className="size-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            {asBuilt.deployments.length === 0 ? (
-              <EmptyState
-                icon={<RocketIcon className="size-5" />}
-                title="No deployments yet"
-                description="Connect Vercel with a project token to track what shipped."
-              />
-            ) : (
-              <div>
-                <ul className="divide-y divide-border">
-                  {asBuilt.deployments.slice(0, AS_BUILT_LIMITS.deployments).map((d) => (
-                    <DeploymentListItem key={d.externalId} deployment={d} />
-                  ))}
-                </ul>
-                <div className="mt-1 flex justify-end">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    nativeButton={false}
-                    render={<a href={expandHref("deployments")} />}
-                    className="px-2"
-                    aria-label="View all deployments"
-                    title="View all deployments"
-                  >
-                    <Maximize2Icon className="size-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      <SectionCard
+        title="Deployments"
+        icon={<RocketIcon className="size-4" />}
+        total={asBuilt.deployments.length}
+        shown={Math.min(asBuilt.deployments.length, AS_BUILT_LIMITS.deployments)}
+        href={expandHref("deployments")}
+        viewAllLabel="View all deployments"
+      >
+        {asBuilt.deployments.length === 0 ? (
+          <EmptyState
+            icon={<RocketIcon className="size-5" />}
+            title="No deployments yet"
+            description="Connect Vercel with a project token to track what shipped."
+          />
+        ) : (
+          <div>
+            <div
+              className={`-mx-2 hidden border-b border-border px-2 pb-2 text-xs font-medium text-muted-foreground ${DEPLOYMENT_GRID}`}
+              aria-hidden
+            >
+              <span>Deployment</span>
+              <span>Environment</span>
+              <span>State</span>
+              <span>Commit</span>
+              <span className="text-right">Deployed</span>
+            </div>
+            <ul className="divide-y divide-border">
+              {asBuilt.deployments.slice(0, AS_BUILT_LIMITS.deployments).map((d) => (
+                <DeploymentListItem key={d.externalId} deployment={d} />
+              ))}
+            </ul>
+          </div>
+        )}
+      </SectionCard>
+    </div>
   );
 }
