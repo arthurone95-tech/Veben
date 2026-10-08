@@ -14,6 +14,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
+/** Most violations the Drift card lists. Everything beyond this lives on the
+ *  full Foundation violations page, which the card always links to. */
+export const FOUNDATION_ALERTS_PREVIEW_LIMIT = 4;
+
 /** Most file names listed in the files tooltip before it says "and N more". */
 const FILE_TOOLTIP_LIMIT = 10;
 
@@ -34,7 +38,10 @@ export function FoundationAlertsCard({
 }) {
   if (violations.length === 0) return null;
 
-  const hidden = Math.max(0, totalCount - violations.length);
+  const shown = violations.slice(0, FOUNDATION_ALERTS_PREVIEW_LIMIT);
+  // The server's total is authoritative; never report fewer than were handed in.
+  const total = Math.max(totalCount, violations.length);
+  const hidden = Math.max(0, total - shown.length);
   // The project is in the path, so no workspace or project parameter is needed
   // to keep the link inside this project.
   const allViolationsHref = projectHref(projectId, "drift/foundation-violations");
@@ -47,25 +54,15 @@ export function FoundationAlertsCard({
             <ShieldAlertIcon className="size-4 text-destructive" aria-hidden />
             Foundation alerts
             <Badge variant="destructive" className="tabular-nums">
-              {Math.max(totalCount, violations.length)}
+              {total}
             </Badge>
           </CardTitle>
           <CardDescription>Non-negotiable constraints that recent commits breached.</CardDescription>
         </div>
-        {hidden > 0 ? (
-          <Button
-            nativeButton={false}
-            render={<a href={allViolationsHref} data-testid="see-all-violations" />}
-            size="sm"
-            variant="ghost"
-          >
-            See all violations
-          </Button>
-        ) : null}
       </CardHeader>
       <CardContent>
         <ul className="divide-y divide-border" data-testid="foundation-alerts-list">
-          {violations.map((v) => (
+          {shown.map((v) => (
             <li key={v.id} className="flex items-start gap-3 py-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2">
@@ -163,11 +160,26 @@ export function FoundationAlertsCard({
             </li>
           ))}
         </ul>
-        <p className="mt-3 text-xs text-muted-foreground">
-          {hidden > 0
-            ? `Showing ${violations.length} of ${totalCount} open violations.`
-            : "Independent of the deviation score."}
-        </p>
+        <div className="mt-4 space-y-3">
+          <p className="text-xs text-muted-foreground">
+            {hidden > 0
+              ? `Showing ${shown.length} of ${total} open violations.`
+              : "Independent of the deviation score."}
+          </p>
+          {/* Always present, even for a single violation: the full page also
+              holds the closed history, so the way into it never depends on how
+              many alerts happen to be open. The border and text use the
+              foreground token so the button stays clearly visible in both
+              light and dark mode. */}
+          <Button
+            nativeButton={false}
+            render={<a href={allViolationsHref} data-testid="see-all-violations" />}
+            variant="outline"
+            className="w-full border-foreground/25 bg-muted/60 font-medium text-foreground hover:bg-muted"
+          >
+            {hidden > 0 ? `View all ${total} violations` : "View all violations"}
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );

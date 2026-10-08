@@ -111,7 +111,10 @@ function OpenCycles({
         {result.violations.length} open {result.violations.length === 1 ? "violation" : "violations"}
       </p>
       <ParkedNote pausedRules={pausedRules} parked={parked} />
-      <ul className="space-y-3" data-testid="foundation-violations-list">
+      <ul
+        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+        data-testid="foundation-violations-list"
+      >
         {result.violations.map((v) => (
           <li key={v.id}>
             <FoundationCycleCard cycle={v} projectId={projectId} showActions />
@@ -172,7 +175,10 @@ function ClosedCycles({
           Showing the most recent {result.cycles.length} closed cycles. Older ones are not listed here.
         </p>
       ) : null}
-      <ul className="space-y-3" data-testid="foundation-closed-list">
+      <ul
+        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+        data-testid="foundation-closed-list"
+      >
         {result.cycles.map((c) => (
           <li key={c.id}>
             <FoundationCycleCard cycle={c} projectId={projectId} />
@@ -224,7 +230,6 @@ export function FoundationViolationsPage({
 
   return (
     <div>
-
       <div className="mt-4 space-y-4 md:mt-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">

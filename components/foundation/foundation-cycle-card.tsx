@@ -1,7 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { CirclePauseIcon, FileTextIcon, ShieldCheckIcon, UserCheckIcon, XCircleIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CirclePauseIcon,
+  FileTextIcon,
+  ShieldCheckIcon,
+  UserCheckIcon,
+  XCircleIcon,
+} from "lucide-react";
 import type {
   FoundationResolutionView,
   FoundationViolationListRow,
@@ -10,7 +17,6 @@ import type {
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FoundationLifecycle } from "@/components/foundation/foundation-lifecycle";
 import { FoundationResolutionDialog } from "@/components/foundation/foundation-resolution-dialog";
 
@@ -33,6 +39,23 @@ const STATUS_PRESENTATION: Record<string, { label: string; badge: "destructive" 
 /** Commits are shown short; the full sha is available in the Inspect view. */
 function shortSha(sha: string | null): string | null {
   return sha ? sha.slice(0, 7) : null;
+}
+
+/**
+ * One line saying how a closed cycle was closed, kept visible in the collapsed
+ * row. The distinction between a verified closure and a person's decision is
+ * the honest part of this page, so it is never hidden behind the details.
+ */
+function closureLabel(cycle: FoundationViolationListRow): string | null {
+  const resolution = cycle.resolution;
+  if (resolution) {
+    if (resolution.method === "current_state") return "Verified against the repository";
+    if (resolution.method === "human_dismissed") return "Dismissed as a false positive";
+    return "Decided by a person";
+  }
+  if (cycle.status === "satisfied") return "Closed by an earlier scan, no proof";
+  if (cycle.status === "superseded") return "Rule was deleted";
+  return null;
 }
 
 function PathChips({ paths, tone }: { paths: string[]; tone: string }) {
@@ -145,13 +168,22 @@ function HumanResolution({ resolution }: { resolution: FoundationResolutionView 
 }
 
 /**
- * One breach cycle: what the scan found, and - only when it exists - how and by
- * whom it was closed.
+ * One breach cycle, rendered as a compact row.
  *
- * The two blocks are kept apart on purpose. A resolution never edits a detection
- * column, so presenting them in one undifferentiated list would imply a person
- * re-established the breach they were closing. Detection is always shown;
- * resolution is shown only when the row actually carries one.
+ * Collapsed, it shows only what a reader scanning many cycles needs: the rule,
+ * its status, a one-line summary, and a short line of facts (when, how many
+ * files, the first breaching commit, and for closed cycles how they were
+ * closed). Everything else - the full detection, the resolution proof, the
+ * lifecycle trail - is one click away under "View details".
+ *
+ * The detail panel is kept in the page (hidden, not unmounted) so its content
+ * is always present for assistive technology and tests; expanding it only
+ * reveals it. The two blocks inside stay apart on purpose: a resolution never
+ * edits a detection column, so presenting them as one list would imply a person
+ * re-established the breach they were closing.
+ *
+ * The row has no outer border or card: the page wraps the list in a single
+ * divided container, which is what lets many cycles sit on screen together.
  */
 export function FoundationCycleCard({
   cycle,
@@ -164,6 +196,7 @@ export function FoundationCycleCard({
   showActions?: boolean;
 }) {
   const [decision, setDecision] = React.useState<FoundationViolationResolutionKind | null>(null);
+  const [expanded, setExpanded] = React.useState(false);
   const status = STATUS_PRESENTATION[cycle.status] ?? {
     label: cycle.status,
     badge: "secondary" as const,
@@ -172,39 +205,96 @@ export function FoundationCycleCard({
   const detection = cycle.detection;
   const firstSha = shortSha(detection.firstCommitSha);
   const latestSha = shortSha(detection.latestCommitSha);
-  const boundary = cycle.status === "open" ? "border-destructive/30" : "border-border";
+  const summary = detection.summary || `Breached the rule "${cycle.rule}".`;
+  const closure = closureLabel(cycle);
+  const detailsId = `cycle-details-${cycle.id}`;
+  const fileCount = detection.matchedFiles.length;
 
   return (
-    <Card className={boundary} data-testid={`foundation-cycle-${cycle.status}`}>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base font-medium">
-          <span className="min-w-0 break-words">{cycle.rule}</span>
-          <span className="flex shrink-0 items-center gap-2">
+    <div
+      className="px-4 py-3 transition-colors hover:bg-muted/30"
+      data-testid={`foundation-cycle-${cycle.status}`}
+    >
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-4">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-sm font-medium" title={cycle.rule}>
+              {cycle.rule}
+            </span>
             {cycle.cycle > 1 ? (
-              <Badge variant="secondary" className="text-[11px]" data-testid="cycle-badge">
+              <Badge variant="secondary" className="shrink-0 text-[11px]" data-testid="cycle-badge">
                 Cycle {cycle.cycle}
               </Badge>
             ) : null}
-            <Badge variant={status.badge} className={cycle.status === "open" ? "uppercase" : undefined}>
+            <Badge variant={status.badge} className="shrink-0">
               {status.label}
             </Badge>
-          </span>
-        </CardTitle>
-      </CardHeader>
+          </div>
+          <p className="truncate text-sm text-muted-foreground" title={summary}>
+            {summary}
+          </p>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+            <span>Detected {relativeTime(detection.detectedAt ?? cycle.createdAt)}</span>
+            {fileCount > 0 ? <span>{fileCount === 1 ? "1 file" : `${fileCount} files`}</span> : null}
+            {firstSha ? (
+              <span>
+                First breach <span className="font-mono text-foreground/80">{firstSha}</span>
+              </span>
+            ) : null}
+            {closure ? <span className="text-foreground/80">{closure}</span> : null}
+            {cycle.resolution?.resolvedAt ? <span>Closed {relativeTime(cycle.resolution.resolvedAt)}</span> : null}
+            {cycle.isRuleActive === false ? <span>Rule paused</span> : null}
+          </p>
+        </div>
 
-      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+          {actionable ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`Resolve violation: ${cycle.rule}`}
+                onClick={() => setDecision("resolved")}
+              >
+                Resolve
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Dismiss as false positive: ${cycle.rule}`}
+                title="Dismiss as a false positive"
+                onClick={() => setDecision("dismissed")}
+              >
+                Dismiss
+              </Button>
+            </>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            aria-label={`${expanded ? "Hide" : "View"} details for ${cycle.rule}`}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "Hide details" : "View details"}
+            <ChevronDownIcon className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
+          </Button>
+        </div>
+      </div>
+
+      {/* Full detail. Hidden, not unmounted, until the row is expanded. */}
+      <div
+        id={detailsId}
+        hidden={!expanded}
+        className="mt-3 space-y-3 border-t border-border pt-3"
+      >
         {/* --- Detection: what the scan found. Never edited by a resolution. --- */}
         <section className="space-y-1.5" aria-label="Detection" data-testid="detection-block">
-          {detection.summary ? (
-            <p className="text-sm text-muted-foreground">{detection.summary}</p>
-          ) : (
-            <p className="text-sm text-muted-foreground">Breached the rule &quot;{cycle.rule}&quot;.</p>
-          )}
+          <p className="text-sm text-muted-foreground">{summary}</p>
 
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            {detection.method ? (
-              <span className="uppercase tracking-wide">{detection.method}</span>
-            ) : null}
+            {detection.method ? <span className="font-medium">{detection.method}</span> : null}
             {detection.verdict ? <span>Verdict: {detection.verdict}</span> : null}
             {detection.detectedAt ? <span>Detected {relativeTime(detection.detectedAt)}</span> : null}
           </p>
@@ -293,32 +383,8 @@ export function FoundationCycleCard({
           <p className="text-xs text-muted-foreground">The rule behind this breach is currently paused.</p>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-          <p className="text-xs text-muted-foreground">{relativeTime(cycle.createdAt)}</p>
-          {actionable ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Resolve violation: ${cycle.rule}`}
-                onClick={() => setDecision("resolved")}
-              >
-                Resolve
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={`Dismiss as false positive: ${cycle.rule}`}
-                onClick={() => setDecision("dismissed")}
-              >
-                Dismiss as false positive
-              </Button>
-            </div>
-          ) : null}
-        </div>
-
         <FoundationLifecycle violationId={cycle.id} rule={cycle.rule} projectId={projectId} />
-      </CardContent>
+      </div>
 
       {decision ? (
         <FoundationResolutionDialog
@@ -333,6 +399,6 @@ export function FoundationCycleCard({
           }}
         />
       ) : null}
-    </Card>
+    </div>
   );
 }
