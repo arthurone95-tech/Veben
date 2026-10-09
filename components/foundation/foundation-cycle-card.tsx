@@ -6,7 +6,6 @@ import {
   CirclePauseIcon,
   FileTextIcon,
   ShieldCheckIcon,
-  UserCheckIcon,
   XCircleIcon,
 } from "lucide-react";
 import type {
@@ -141,16 +140,12 @@ function HumanResolution({ resolution }: { resolution: FoundationResolutionView 
   const dismissed = resolution.method === "human_dismissed";
   return (
     <div className="space-y-1.5" data-testid={dismissed ? "resolution-dismissed" : "resolution-human"}>
-      <p
-        className={`flex items-center gap-1.5 text-sm font-medium ${dismissed ? "text-deviation" : "text-foreground"}`}
-      >
-        {dismissed ? <XCircleIcon className="size-3.5 shrink-0" /> : <UserCheckIcon className="size-3.5 shrink-0" />}
-        {dismissed ? "Dismissed as a false positive" : "Decided by a person"}
+      <p className="flex items-center gap-1.5 text-sm font-medium text-deviation">
+        <XCircleIcon className="size-3.5 shrink-0" />
+        {dismissed ? "Dismissed as a false positive" : "Dismissed as a false positive"}
       </p>
-      {/* Mandatory and unconditional: this row carries no verification columns,
-          so the absence has to be stated rather than left to be inferred. */}
       <p className="text-xs text-muted-foreground" data-testid="no-machine-verification">
-        No repository state was examined. Veben recorded a person&apos;s decision and did not verify the tree.
+        No repository state was examined. The user explicitly chose not to treat this detected violation as an active breach.
       </p>
       {resolution.note ? (
         <div>
@@ -249,25 +244,15 @@ export function FoundationCycleCard({
 
         <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
           {actionable ? (
-            <>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Resolve violation: ${cycle.rule}`}
-                onClick={() => setDecision("resolved")}
-              >
-                Resolve
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={`Dismiss as false positive: ${cycle.rule}`}
-                title="Dismiss as a false positive"
-                onClick={() => setDecision("dismissed")}
-              >
-                Dismiss
-              </Button>
-            </>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`Dismiss as false positive: ${cycle.rule}`}
+              title="Dismiss as a false positive"
+              onClick={() => setDecision("dismissed")}
+            >
+              Dismiss
+            </Button>
           ) : null}
           <Button
             size="sm"

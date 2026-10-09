@@ -19,6 +19,44 @@ vi.mock("@/lib/actions/foundation", () => ({
   resolveFoundationViolationAction: vi.fn(),
 }));
 
+/**
+ * A cycle closed by Veben's own current-state verification. The `resolved` status
+ * alone cannot express this, so `resolution_method` is the authority the page
+ * reads to decide whether a closed cycle is Resolved or Dismissed.
+ */
+function verifiedCycle(overrides: Partial<FoundationViolationListRow> = {}): FoundationViolationListRow {
+  return row({
+    status: "resolved",
+    resolution: {
+      method: "current_state",
+      resolvedBy: "current_state",
+      resolvedAt: "2026-09-21T10:00:00.000Z",
+      note: "The forbidden condition is absent.",
+      resolutionCommitSha: "def5678def",
+      automaticProof: null,
+      humanProof: null,
+    },
+    ...overrides,
+  });
+}
+
+/** A cycle a person closed by dismissing the detection as a false positive. */
+function dismissedCycle(overrides: Partial<FoundationViolationListRow> = {}): FoundationViolationListRow {
+  return row({
+    status: "resolved",
+    resolution: {
+      method: "human_dismissed",
+      resolvedBy: "user:u1",
+      resolvedAt: "2026-09-21T10:00:00.000Z",
+      note: "The sample file is not part of the build.",
+      resolutionCommitSha: null,
+      automaticProof: null,
+      humanProof: { resolvedBy: "user:u1", reasonLength: 34, decidedAt: "2026-09-21T10:00:00.000Z" },
+    },
+    ...overrides,
+  });
+}
+
 function row(overrides: Partial<FoundationViolationListRow> = {}): FoundationViolationListRow {
   return {
     id: "v1",
@@ -130,13 +168,16 @@ describe("FoundationViolationsPage", () => {
     expect(screen.getByText("bad-script.js")).toBeInTheDocument();
   });
 
-  it("names the current project and links back to its Drift page", () => {
+  it("names the current project and carries no Back to Drift button", () => {
     renderPage(violating([row()]));
 
     expect(
       screen.getByText(/Open breaches of non-negotiable constraints in Test Project/),
     ).toBeInTheDocument();
-    expect(screen.getByText("Back to Drift")).toHaveAttribute("href", "/projects/p1/drift");
+    // The page lives under Drift in the URL, so the project shell's breadcrumb
+    // ("Project / Drift / Foundation Violations") is the way back. A page-level
+    // button duplicated that trail and could drift out of step with it.
+    expect(screen.queryByText("Back to Drift")).not.toBeInTheDocument();
   });
 
   it("uses the singular form for a single open violation", () => {
@@ -207,25 +248,25 @@ describe("FoundationViolationsPage", () => {
 
   describe("cycle views", () => {
     it("starts on the open view", () => {
-      renderPage(violating([row()]), { closed: closed([row({ id: "c1", status: "resolved" })]) });
+      renderPage(violating([row()]), { closed: closed([verifiedCycle({ id: "c1" })]) });
 
       expect(screen.getByRole("button", { name: /Open/ })).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByTestId("foundation-violations-list")).toBeInTheDocument();
     });
 
-    it("shows closed cycles without ever calling them a compliance claim", () => {
+    it("shows an empty history without ever calling it a compliance claim", () => {
       renderPage(
         { state: "clean", activeRules: 1, pausedRules: 0, parkedByPausedRules: 0 },
         { closed: { state: "none" } },
       );
-      fireEvent.click(screen.getByRole("button", { name: /Closed/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
 
-      expect(screen.getByRole("heading", { name: "No closed cycles yet" })).toBeInTheDocument();
-      // "No closed cycles" is not "the Foundation holds", and the copy says so.
+      expect(screen.getByRole("heading", { name: "No resolved cycles yet" })).toBeInTheDocument();
+      // "No resolved cycles" is not "the Foundation holds", and the copy says so.
       expect(screen.queryByText("No open violations")).not.toBeInTheDocument();
     });
 
-    it("lists resolved cycles in the closed view", () => {
+    it("lists resolved cycles in the resolved view", () => {
       renderPage(violating([row()]), {
         closed: closed([
           row({
@@ -255,60 +296,72 @@ describe("FoundationViolationsPage", () => {
           }),
         ]),
       });
-      fireEvent.click(screen.getByRole("button", { name: /Closed/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
 
-      expect(listItems("foundation-closed-list")).toHaveLength(1);
-      expect(screen.getByTestId("closed-total")).toHaveTextContent("1 closed cycle");
+      expect(listItems("foundation-resolved-list")).toHaveLength(1);
+      expect(screen.getByTestId("resolved-total")).toHaveTextContent("1 resolved cycle");
     });
 
-    it("shows both sections in the all view", () => {
+    it("shows all three lifecycle sections in the all view", () => {
       renderPage(violating([row()]), {
-        closed: closed([row({ id: "c1", status: "resolved" })]),
+        closed: closed([
+          verifiedCycle({ id: "c1" }),
+          dismissedCycle({ id: "c2" }),
+        ]),
       });
-      fireEvent.click(screen.getByRole("button", { name: /All/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^All/ }));
 
       expect(screen.getByTestId("view-all")).toBeInTheDocument();
       expect(screen.getByTestId("foundation-violations-list")).toBeInTheDocument();
-      expect(screen.getByTestId("foundation-closed-list")).toBeInTheDocument();
+      expect(screen.getByTestId("foundation-resolved-list")).toBeInTheDocument();
+      expect(screen.getByTestId("foundation-dismissed-list")).toBeInTheDocument();
     });
 
     it("counts each view so a hidden list is still known to exist", () => {
       renderPage(violating([row(), row({ id: "v2" })]), {
-        closed: closed([row({ id: "c1", status: "resolved" })]),
+        closed: closed([
+          verifiedCycle({ id: "c1" }),
+          dismissedCycle({ id: "c2" }),
+        ]),
       });
 
-      expect(screen.getByRole("button", { name: /Open/ })).toHaveTextContent("2");
-      expect(screen.getByRole("button", { name: /Closed/ })).toHaveTextContent("1");
-      expect(screen.getByRole("button", { name: /All/ })).toHaveTextContent("3");
+      expect(screen.getByRole("button", { name: /^Open/ })).toHaveTextContent("2");
+      expect(screen.getByRole("button", { name: /^Resolved/ })).toHaveTextContent("1");
+      expect(screen.getByRole("button", { name: /^Dismissed/ })).toHaveTextContent("1");
+      expect(screen.getByRole("button", { name: /^All/ })).toHaveTextContent("4");
     });
 
-    it("discloses a truncated closed list rather than implying completeness", () => {
-      renderPage({ state: "clean", activeRules: 1, pausedRules: 0, parkedByPausedRules: 0 }, {
-        closed: closed([row({ id: "c1", status: "resolved" })], { truncated: true }),
-      });
-      fireEvent.click(screen.getByRole("button", { name: /Closed/ }));
+    it("discloses a truncated history rather than implying completeness", () => {
+      renderPage(
+        { state: "clean", activeRules: 1, pausedRules: 0, parkedByPausedRules: 0 },
+        {
+          closed: closed(
+            [verifiedCycle({ id: "c1" })],
+            { truncated: true },
+          ),
+        },
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
 
-      expect(screen.getByTestId("closed-truncated")).toHaveTextContent("most recent");
+      expect(screen.getByTestId("resolved-truncated")).toHaveTextContent("most recent");
     });
 
     it("does not report a history for a project the user cannot access", () => {
       renderPage({ state: "unauthorized" }, { closed: { state: "unauthorized" } });
-      fireEvent.click(screen.getByRole("button", { name: /Closed/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
 
       expect(screen.getByRole("heading", { name: "No access" })).toBeInTheDocument();
-      expect(screen.queryByTestId("foundation-closed-list")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("foundation-resolved-list")).not.toBeInTheDocument();
     });
   });
 
   describe("resolution controls", () => {
-    it("offers both decisions on an open violation, named for the rule", () => {
+    it("offers Dismiss as the only manual action on an open violation", () => {
       renderPage(violating([row()]));
 
-      expect(
-        screen.getByRole("button", {
-          name: "Resolve violation: The project must be written in TypeScript only.",
-        }),
-      ).toBeInTheDocument();
+      // Resolve is gone: a human may not mark a violation resolved, because
+      // Resolved must mean Veben verified the repository itself.
+      expect(screen.queryByRole("button", { name: /^Resolve violation/ })).not.toBeInTheDocument();
       expect(
         screen.getByRole("button", {
           name: "Dismiss as false positive: The project must be written in TypeScript only.",
@@ -316,15 +369,62 @@ describe("FoundationViolationsPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("offers no decision on a closed cycle", () => {
+    it("offers no decision on a resolved cycle", () => {
       renderPage(
         { state: "clean", activeRules: 1, pausedRules: 0, parkedByPausedRules: 0 },
-        { closed: closed([row({ id: "c1", status: "resolved" })]) },
+        {
+          closed: closed([verifiedCycle({ id: "c1" })]),
+        },
       );
-      fireEvent.click(screen.getByRole("button", { name: /Closed/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Resolved/ }));
 
       expect(screen.queryByRole("button", { name: /^Resolve violation/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /^Dismiss as false positive/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("lifecycle views", () => {
+    it("separates automatically resolved cycles from dismissed ones", () => {
+      // Both carry the stored `resolved` status; only `resolution_method`
+      // distinguishes a verified fix from a person dismissing a detection, so a
+      // dismissed cycle must never be counted or listed as Resolved.
+      renderPage(
+        { state: "clean", activeRules: 1, pausedRules: 0, parkedByPausedRules: 0 },
+        {
+          closed: closed([
+            verifiedCycle({ id: "v1" }),
+            dismissedCycle({ id: "v2" }),
+          ]),
+        },
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /^Resolved/ }));
+      expect(screen.getByTestId("resolved-total")).toHaveTextContent("1 resolved cycle");
+      expect(screen.queryByText("v2")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Dismissed/ }));
+      expect(screen.getByTestId("dismissed-total")).toHaveTextContent("1 dismissed cycle");
+    });
+
+    it("counts Open, Resolved, Dismissed and All from the rows themselves", () => {
+      renderPage(
+        violating([
+          row({ id: "o1" }),
+          row({ id: "o2" }),
+        ]),
+        {
+          closed: closed([
+            verifiedCycle({ id: "v1" }),
+            dismissedCycle({ id: "v2" }),
+          ]),
+        },
+      );
+
+      expect(screen.getByRole("button", { name: /^Open2/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Resolved1/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Dismissed1/ })).toBeInTheDocument();
+      // All is the sum of the three, not a fourth count over a different set.
+      expect(screen.getByRole("button", { name: /^All4/ })).toBeInTheDocument();
     });
   });
 });

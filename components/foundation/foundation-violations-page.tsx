@@ -2,17 +2,16 @@
 
 import * as React from "react";
 import {
-  ArchiveIcon,
   CirclePauseIcon,
-  FileTextIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
   ShieldQuestionMarkIcon,
+  XCircleIcon,
 } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FoundationCycleCard } from "@/components/foundation/foundation-cycle-card";
-import { projectHref } from "@/lib/utils/project-paths";
 import type {
   FoundationClosedCyclesResult,
   FoundationViolationListRow,
@@ -126,66 +125,20 @@ function OpenCycles({
 }
 
 /**
- * The closed view: resolved, superseded, and proofless earlier closures.
+ * The shared access gate for the two history views.
  *
- * Named "closed" rather than "resolved" because a superseded cycle is closed
- * without ever being resolved - its rule was deleted - and a `satisfied` closure
- * carries no resolution at all. A tab labelled "resolved" would misdescribe two
- * of the three.
- *
- * This list makes the Blueprint's promise true: a deleted rule's breach stops
- * being an alert but stays readable here.
+ * A project the viewer cannot see must not render as an empty history: that
+ * would read as "nothing happened here", which is a claim about a project Veben
+ * was not allowed to look at.
  */
-function ClosedCycles({
-  result,
-  projectId,
-}: {
-  result: FoundationClosedCyclesResult | null;
-  projectId: string;
-}) {
-  if (result?.state === "unauthorized") {
-    return (
-      <EmptyState
-        icon={<ShieldAlertIcon className="size-6" />}
-        title="No access"
-        description="You do not have access to this project, so Veben is not reporting its Foundation history."
-      />
-    );
-  }
-  if (!result || result.state === "none") {
-    return (
-      <EmptyState
-        icon={<ArchiveIcon className="size-6" />}
-        title="No closed cycles yet"
-        description="This project has no resolved, superseded, or earlier-closed Foundation cycle. This is not a statement that its rules hold."
-      />
-    );
-  }
-
+function HistoryGate({ unauthorized }: { unauthorized: boolean }) {
+  if (!unauthorized) return null;
   return (
-    <>
-      <p className="text-sm text-muted-foreground" data-testid="closed-total">
-        {result.cycles.length} closed {result.cycles.length === 1 ? "cycle" : "cycles"}
-      </p>
-      {result.truncated ? (
-        <p
-          className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
-          data-testid="closed-truncated"
-        >
-          Showing the most recent {result.cycles.length} closed cycles. Older ones are not listed here.
-        </p>
-      ) : null}
-      <ul
-        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-        data-testid="foundation-closed-list"
-      >
-        {result.cycles.map((c) => (
-          <li key={c.id}>
-            <FoundationCycleCard cycle={c} projectId={projectId} />
-          </li>
-        ))}
-      </ul>
-    </>
+    <EmptyState
+      icon={<ShieldAlertIcon className="size-6" />}
+      title="No access"
+      description="You do not have access to this project, so Veben is not reporting its Foundation history."
+    />
   );
 }
 
@@ -204,6 +157,98 @@ function ClosedCycles({
  * deliberately not worded as a compliance claim: "no closed cycles" is not
  * "the Foundation holds".
  */
+function ResolvedCycles({
+  cycles,
+  truncated,
+  projectId,
+}: {
+  cycles: FoundationViolationListRow[];
+  truncated?: boolean;
+  projectId: string | null;
+}) {
+  if (cycles.length === 0) {
+    return (
+      <EmptyState
+        icon={<ShieldCheckIcon className="size-6" />}
+        title="No resolved cycles yet"
+        description="Violations that Veben automatically verified as no longer present will appear here."
+      />
+    );
+  }
+
+  return (
+    <>
+      <p className="text-sm text-muted-foreground" data-testid="resolved-total">
+        {cycles.length} resolved {cycles.length === 1 ? "cycle" : "cycles"}
+      </p>
+      {truncated ? (
+        <p
+          className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="resolved-truncated"
+        >
+          Showing the most recent {cycles.length} resolved cycles. Older ones are not listed here.
+        </p>
+      ) : null}
+      <ul
+        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+        data-testid="foundation-resolved-list"
+      >
+        {cycles.map((c) => (
+          <li key={c.id}>
+            <FoundationCycleCard cycle={c} projectId={projectId ?? ""} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function DismissedCycles({
+  cycles,
+  truncated,
+  projectId,
+}: {
+  cycles: FoundationViolationListRow[];
+  truncated?: boolean;
+  projectId: string | null;
+}) {
+  if (cycles.length === 0) {
+    return (
+      <EmptyState
+        icon={<XCircleIcon className="size-6" />}
+        title="No dismissed cycles yet"
+        description="Violations explicitly dismissed by the user will appear here."
+      />
+    );
+  }
+
+  return (
+    <>
+      <p className="text-sm text-muted-foreground" data-testid="dismissed-total">
+        {cycles.length} dismissed {cycles.length === 1 ? "cycle" : "cycles"}
+      </p>
+      {truncated ? (
+        <p
+          className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="dismissed-truncated"
+        >
+          Showing the most recent {cycles.length} dismissed cycles. Older ones are not listed here.
+        </p>
+      ) : null}
+      <ul
+        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+        data-testid="foundation-dismissed-list"
+      >
+        {cycles.map((c) => (
+          <li key={c.id}>
+            <FoundationCycleCard cycle={c} projectId={projectId ?? ""} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export function FoundationViolationsPage({
   projectId,
   projectName,
@@ -215,34 +260,42 @@ export function FoundationViolationsPage({
   result: FoundationViolationsPageResult | null;
   closed: FoundationClosedCyclesResult | null;
 }) {
-  const [view, setView] = React.useState<"open" | "closed" | "all">("open");
-
-  const driftHref = projectId ? projectHref(projectId, "drift") : "/projects";
+  const [view, setView] = React.useState<"open" | "resolved" | "dismissed" | "all">("open");
 
   const openCycles: FoundationViolationListRow[] = result?.state === "violations" ? result.violations : [];
-  const closedCycles: FoundationViolationListRow[] = closed?.state === "cycles" ? closed.cycles : [];
+  const historyUnauthorized = closed?.state === "unauthorized";
+  const closedCycles: FoundationViolationListRow[] =
+    closed?.state === "cycles" ? closed.cycles : [];
+
+  // Resolved means Veben's own current-state verification found the violation
+  // gone; Dismissed means a person chose not to treat the detection as an active
+  // breach. The two are separated by `resolution_method`, never by `status`,
+  // because both share the stored `resolved` status and a reader that inferred it
+  // from `status` would report a dismissal as a verified fix.
+  const resolvedCycles = historyUnauthorized
+    ? []
+    : closedCycles.filter((c) => c.resolution?.method === "current_state");
+  const dismissedCycles = historyUnauthorized
+    ? []
+    : closedCycles.filter((c) => c.resolution?.method === "human_dismissed");
 
   const views = [
     { id: "open" as const, label: "Open", count: openCycles.length },
-    { id: "closed" as const, label: "Closed", count: closedCycles.length },
-    { id: "all" as const, label: "All", count: openCycles.length + closedCycles.length },
+    { id: "resolved" as const, label: "Resolved", count: resolvedCycles.length },
+    { id: "dismissed" as const, label: "Dismissed", count: dismissedCycles.length },
+    { id: "all" as const, label: "All", count: openCycles.length + resolvedCycles.length + dismissedCycles.length },
   ];
 
   return (
     <div>
       <div className="mt-4 space-y-4 md:mt-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h1 className="font-sans text-2xl font-semibold tracking-tight">Foundation violations</h1>
-            <p className="text-sm text-muted-foreground">
-              {projectName
-                ? `Open breaches of non-negotiable constraints in ${projectName}, and the history of the cycles already closed.`
-                : "Open breaches of non-negotiable constraints, and the history of the cycles already closed."}
-            </p>
-          </div>
-          <Button nativeButton={false} render={<a href={driftHref} />} variant="outline">
-            Back to Drift
-          </Button>
+        <div className="space-y-1">
+          <h1 className="font-sans text-2xl font-semibold tracking-tight">Foundation violations</h1>
+          <p className="text-sm text-muted-foreground">
+            {projectName
+              ? `Open breaches of non-negotiable constraints in ${projectName}, and the history of the cycles already closed.`
+              : "Open breaches of non-negotiable constraints, and the history of the cycles already closed."}
+          </p>
         </div>
 
         {!projectId ? (
@@ -281,15 +334,33 @@ export function FoundationViolationsPage({
 
             {view === "open" ? (
               <OpenCycles result={result} projectId={projectId} />
-            ) : view === "closed" ? (
-              <ClosedCycles result={closed} projectId={projectId} />
+            ) : view === "resolved" ? (
+              <>
+                <HistoryGate unauthorized={historyUnauthorized} />
+                {!historyUnauthorized ? (
+                  <ResolvedCycles
+                    cycles={resolvedCycles}
+                    truncated={closed?.state === "cycles" ? closed.truncated : false}
+                    projectId={projectId}
+                  />
+                ) : null}
+              </>
+            ) : view === "dismissed" ? (
+              <>
+                <HistoryGate unauthorized={historyUnauthorized} />
+                {!historyUnauthorized ? (
+                  <DismissedCycles
+                    cycles={dismissedCycles}
+                    truncated={closed?.state === "cycles" ? closed.truncated : false}
+                    projectId={projectId}
+                  />
+                ) : null}
+              </>
             ) : (
               <div className="space-y-6" data-testid="view-all">
                 <Card>
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-sm font-medium text-muted-foreground">
-                      Open
-                    </CardTitle>
+                    <CardTitle className="text-sm font-medium text-muted-foreground">Open</CardTitle>
                   </CardHeader>
                   <CardContent>
                     <OpenCycles result={result} projectId={projectId} />
@@ -298,12 +369,35 @@ export function FoundationViolationsPage({
                 <Card>
                   <CardHeader className="pb-2">
                     <CardTitle className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                      <FileTextIcon className="size-3.5" />
-                      Closed
+                      <ShieldCheckIcon className="size-3.5" />
+                      Resolved
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <ClosedCycles result={closed} projectId={projectId} />
+                    {!historyUnauthorized ? (
+                    <ResolvedCycles
+                      cycles={resolvedCycles}
+                      truncated={closed?.state === "cycles" ? closed.truncated : false}
+                      projectId={projectId}
+                    />
+                  ) : null}
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <XCircleIcon className="size-3.5" />
+                      Dismissed
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {!historyUnauthorized ? (
+                      <DismissedCycles
+                        cycles={dismissedCycles}
+                        truncated={closed?.state === "cycles" ? closed.truncated : false}
+                        projectId={projectId}
+                      />
+                    ) : null}
                   </CardContent>
                 </Card>
               </div>

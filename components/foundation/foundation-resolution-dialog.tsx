@@ -44,7 +44,7 @@ const COPY = {
   dismissed: {
     title: "Dismiss as a false positive",
     description:
-      "Records that the detection was wrong and this violation does not apply. The detection itself is kept; only this cycle is closed.",
+      "The user has explicitly chosen not to treat this detected violation as an active breach. The detection itself is kept; only this cycle is closed.",
     submit: "Dismiss violation",
     pending: "Dismissing...",
   },
@@ -190,7 +190,7 @@ export function FoundationResolutionDialog({
             </Button>
             <Button
               type="submit"
-              variant={kind === "dismissed" ? "ghost" : "default"}
+              variant="ghost"
               disabled={busy || tooShort}
             >
               {busy ? <Loader2Icon className="animate-spin" /> : null}
