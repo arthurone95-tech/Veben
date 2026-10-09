@@ -8,9 +8,9 @@
  *     method, the verdict, the detected-at time and the first breaching commit —
  *     all five already in the collapsed row directly above. That pushed the
  *     evidence, which is the only new information, below the fold.
- *  2. **The live cycle behind a second click.** Opening the violation's details
- *     then required a further click on "Show live cycle" to reach the core of
- *     what happened to it.
+ *  2. **Lifecycle is intentionally opt-in.** Opening the violation's details
+ *     must leave the lifecycle collapsed; readers open "Show lifecycle" only
+ *     when they want the additional history.
  *  3. **Actions reading as text.** At narrow widths the Dismiss/View details group
  *     wrapped under the description and read as a continuation of it.
  */
@@ -158,15 +158,16 @@ describe("expanded details", () => {
     expect(details.textContent).not.toContain("aaa1111");
   });
 
-  it("shows the live cycle without a second click", () => {
+  it("keeps the live cycle collapsed when violation details open", () => {
     renderCard();
     expect(screen.getByTestId("lifecycle").getAttribute("data-default-open")).toBe("false");
 
     fireEvent.click(screen.getByRole("button", { name: /view details/i }));
 
-    // Open with the panel: the cycle is the answer to "what happened to this".
-    expect(screen.getByTestId("lifecycle").getAttribute("data-default-open")).toBe("true");
-    expect(lifecycleProps.some((p) => p.defaultOpen === true)).toBe(true);
+    // Lifecycle history is intentionally opt-in so opening details does not
+    // expand the page. FoundationLifecycle's own tests cover manual opening.
+    expect(screen.getByTestId("lifecycle").getAttribute("data-default-open")).toBe("false");
+    expect(lifecycleProps.every((p) => p.defaultOpen !== true)).toBe(true);
   });
 
   it("marks the row expanded so it reads as one unit with its details", () => {
