@@ -90,10 +90,50 @@ describe("AppShell sidebar", () => {
   it("offers the project root alongside the sections", () => {
     nav.usePathname.mockReturnValue("/projects/p1/drift");
     renderShell();
-    expect(screen.getByRole("link", { name: "Project Overview" })).toHaveAttribute(
-      "href",
-      "/projects/p1",
-    );
+    // Named "Overview": the Project group above it already says which project.
+    // Found by href because the workspace row is also called "Overview".
+    expect(
+      screen.getAllByRole("link", { name: "Overview" }).map((l) => l.getAttribute("href")),
+    ).toContain("/projects/p1");
+  });
+
+  it("nests Projects under Overview and keeps it marked inside a project", () => {
+    // Overview is the landing page; Projects is what it leads to. Once the user is
+    // in the projects area, the row appears indented under Overview and stays lit
+    // all the way down into a project, so the hierarchy does not collapse at the
+    // moment they drill in.
+    nav.usePathname.mockReturnValue("/overview");
+    renderShell();
+    expect(screen.queryByRole("link", { name: "Projects" })).not.toBeInTheDocument();
+
+    /** The sidebar row, ignoring the hamburger preview's copy of the same nav. */
+    const navRow = (name: string) =>
+      screen.getAllByRole("link", { name }).find((l) => l.hasAttribute("data-nested"))!;
+
+    nav.usePathname.mockReturnValue("/projects");
+    renderShell();
+    const onDirectory = navRow("Projects");
+    expect(onDirectory).toHaveAttribute("href", "/projects");
+    expect(onDirectory).toHaveAttribute("data-active");
+
+    nav.usePathname.mockReturnValue("/projects/p1/drift");
+    renderShell();
+    expect(navRow("Projects")).toHaveAttribute("data-active");
+    expect(screen.getByRole("link", { name: "Drift" })).toHaveAttribute("data-active");
+  });
+
+  it("shows Foundation Violations only while the user is on it", () => {
+    // On Drift it is one click from the Drift dashboard's own violations card, so
+    // a permanent row advertised a destination the user was already next to.
+    nav.usePathname.mockReturnValue("/projects/p1/drift");
+    renderShell();
+    expect(screen.queryByRole("link", { name: "Foundation Violations" })).not.toBeInTheDocument();
+
+    nav.usePathname.mockReturnValue("/projects/p1/drift/foundation-violations");
+    renderShell();
+    expect(
+      screen.getByRole("link", { name: "Foundation Violations" }),
+    ).toHaveAttribute("href", "/projects/p1/drift/foundation-violations");
   });
 
   it("offers no project sections on a workspace-level page", () => {
@@ -105,7 +145,16 @@ describe("AppShell sidebar", () => {
     for (const [label] of projectLinks) {
       expect(screen.queryByRole("link", { name: label })).not.toBeInTheDocument();
     }
-    expect(screen.queryByRole("link", { name: "Project Overview" })).not.toBeInTheDocument();
+    // Matched by href, not name: the workspace row is legitimately also called
+    // "Overview", and only the project group is absent here.
+    expect(screen.queryByRole("link", { name: "Overview" })).toHaveAttribute(
+      "href",
+      "/overview",
+    );
+    expect(screen.queryByRole("link", { name: "Projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
   });
 
   it("offers no project sections on the workspace overview", () => {

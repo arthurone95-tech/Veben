@@ -28,7 +28,7 @@ import { createClient } from "@/lib/supabase/client";
 import { listWorkspacesAction } from "@/lib/actions/workspaces";
 import { getStoredPreference, resolveTheme, setThemePreference } from "@/components/shared/theme-preference";
 import { buildDashboardNav, GENERAL_NAV, isNavItemActive, type NavItem } from "@/lib/utils/dashboard-nav";
-import { projectIdInPath } from "@/lib/utils/project-paths";
+import { isProjectsPath, projectIdInPath, sectionFromProjectPath } from "@/lib/utils/project-paths";
 import {
   Sidebar,
   SidebarContent,
@@ -76,6 +76,8 @@ const SECTION_ICONS: Record<string, typeof ActivityIcon> = {
   history: HistoryIcon,
 };
 
+
+
 const ITEM_ICONS: Record<string, typeof ActivityIcon> = {
   "/overview": LayoutDashboardIcon,
   "/projects": FolderIcon,
@@ -86,6 +88,9 @@ const ITEM_ICONS: Record<string, typeof ActivityIcon> = {
 
 function iconFor(item: NavItem, override?: typeof ActivityIcon) {
   if (override) return override;
+  // A nested row renders no icon at all: it is indented under its parent section
+  // and an icon of its own would read as a section beside the others.
+  if (item.nested) return undefined;
   // An empty section slug is the project root, so the test is on the section key
   // being present, not on it being non-empty.
   return (item.section !== undefined ? SECTION_ICONS[item.section] : undefined) ?? ITEM_ICONS[item.href];
@@ -109,7 +114,11 @@ function AppNav() {
   // Project sections follow the URL. They are absent on workspace-level pages,
   // where the project rows and the workspace context already say which project
   // is meant, and listing a remembered project's sections there was noise.
-  const items = buildDashboardNav(projectIdInPath(pathname));
+  const items = buildDashboardNav(
+    projectIdInPath(pathname),
+    sectionFromProjectPath(pathname),
+    isProjectsPath(pathname),
+  );
 
   const groups: { key: NavItem["group"]; label: string }[] = [
     { key: "workspace", label: "Workspace" },
@@ -132,7 +141,15 @@ function AppNav() {
                   const active = isNavItemActive(pathname, item);
                   return (
                     <SidebarMenuItem key={item.href}>
-                      <SidebarMenuButton render={<Link href={item.href} />} isActive={active}>
+                      <SidebarMenuButton
+                        render={<Link href={item.href} />}
+                        isActive={active}
+                        // A nested row is indented and drops its own icon so the
+                        // sidebar shows it belongs to the section above it rather
+                        // than being a seventh section beside the others.
+                        className={item.nested ? "gap-2 pl-8 text-muted-foreground" : undefined}
+                        data-nested={item.nested ? "true" : undefined}
+                      >
                         {Icon ? <Icon /> : null}
                         <span>{item.label}</span>
                       </SidebarMenuButton>
@@ -317,7 +334,11 @@ function DesktopNavPreview() {
 const pathname = usePathname() ?? "";
   const checkoutActive = pathname === "/pricing" || pathname === "/billing";
   const previewItems: { item: NavItem; active: boolean }[] = [
-    ...buildDashboardNav(projectIdInPath(pathname)).map((item) => ({
+    ...buildDashboardNav(
+      projectIdInPath(pathname),
+      sectionFromProjectPath(pathname),
+      isProjectsPath(pathname),
+    ).map((item) => ({
       item,
       active: isNavItemActive(pathname, item),
     })),
@@ -354,6 +375,9 @@ const pathname = usePathname() ?? "";
                     href={item.href}
                     className={cn(
                       "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm",
+                      // Matches the real sidebar: a nested row is indented and
+                      // carries no icon, so the preview and the sidebar agree.
+                      item.nested && "pl-8",
                       active
                         ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                         : "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",

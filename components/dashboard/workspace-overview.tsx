@@ -1,13 +1,67 @@
 import Link from "next/link";
-import { AlertTriangleIcon, FolderIcon, LockIcon, RefreshCwIcon } from "lucide-react";
+import { ChevronRightIcon, FolderIcon } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DeviationBadge } from "@/components/shared/deviation-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { relativeTime } from "@/lib/utils/relative-time";
-import { projectHref } from "@/lib/utils/project-paths";
 import type { DeviationBand } from "@/lib/utils/deviation-band";
+
+/**
+ * A headline figure.
+ *
+ * `href` is deliberately optional and mostly absent: a tile is only a link when
+ * it has one honest destination. "Blueprints locked" and "Open Foundation
+ * breaches" have none - no page filters by either - so they report and stop.
+ * A tile that looks actionable but leads somewhere unfiltered teaches the user
+ * that the number does not mean what it says.
+ */
+function StatTile({
+  label,
+  href,
+  testId,
+  footnote,
+  children,
+}: {
+  label: string;
+  href?: string;
+  testId?: string;
+  /** The second number a figure needs, kept to one short line. */
+  footnote?: string;
+  children: React.ReactNode;
+}) {
+  const body = (
+    <Card className="h-full">
+      <CardHeader className="pb-2">
+        <CardDescription className="flex items-center gap-1.5">
+          {label}
+          {href ? (
+            <ChevronRightIcon className="size-3.5 opacity-60" aria-hidden />
+          ) : null}
+        </CardDescription>
+        <CardTitle className="text-2xl font-semibold" data-testid={testId}>
+          {children}
+        </CardTitle>
+        {footnote ? (
+          <CardDescription className="text-xs">{footnote}</CardDescription>
+        ) : null}
+      </CardHeader>
+    </Card>
+  );
+
+  if (!href) return body;
+
+  return (
+    <Link
+      href={href}
+      className="rounded-xl transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={label}
+    >
+      {body}
+    </Link>
+  );
+}
 
 export interface WorkspaceOverviewData {
   workspaceName: string;
@@ -26,8 +80,31 @@ export interface WorkspaceOverviewData {
     lockedBlueprintCount: number;
     openViolationCount: number;
     worstBand: DeviationBand | null;
+    /**
+     * The project the worst band came from, so the tile can lead to *that*
+     * project's Drift rather than to an unfiltered list. Null when no project has
+     * a band yet, and the tile is then not a link.
+     */
+    worstProjectId: string | null;
+    worstProjectName: string | null;
     lastCapturedAt: string | null;
   };
+}
+
+/**
+ * The Blueprint split, in one short line.
+ *
+ * Both halves are needed: the locked count alone reads as "everything is fine"
+ * when half the workspace has no intent written down yet, and the unlocked count
+ * alone reads as a to-do list when the workspace is fully specified.
+ */
+function blueprintFootnote(totals: WorkspaceOverviewData["totals"]): string {
+  const unlocked = totals.projectCount - totals.lockedBlueprintCount;
+  const lockedLabel =
+    totals.lockedBlueprintCount === 1 ? "1 locked" : `${totals.lockedBlueprintCount} locked`;
+  const unlockedLabel =
+    unlocked === 1 ? "1 not locked" : `${unlocked} not locked`;
+  return `${lockedLabel} · ${unlockedLabel}`;
 }
 
 /**
@@ -63,94 +140,75 @@ export function WorkspaceOverview({ data }: { data: WorkspaceOverviewData }) {
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/*
+        Projects leads, because everything else on this page is a statement about
+        projects and the reader's next move is almost always "which one?". It is
+        one card rather than a list: the per-project detail is the Projects page's
+        job, and rendering the same rows here made the landing page and the
+        directory two versions of one table.
+      */}
+      <Link
+        href="/projects"
+        className="block rounded-xl transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-testid="projects-card"
+      >
         <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Projects</CardDescription>
-            <CardTitle className="text-2xl font-semibold" data-testid="project-count">
-              {totals.projectCount}
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FolderIcon className="size-5 text-muted-foreground" />
+              Projects
+              <Badge variant="secondary" className="tabular-nums">
+                {totals.projectCount}
+              </Badge>
             </CardTitle>
+            <CardDescription>
+              {totals.projectCount === 1
+                ? "1 project in this workspace"
+                : `${totals.projectCount} projects in this workspace`}
+              {" · "}
+              {totals.lastCapturedAt
+                ? `last capture ${relativeTime(totals.lastCapturedAt)}`
+                : "nothing captured yet"}
+            </CardDescription>
           </CardHeader>
+          <CardContent className="flex items-center gap-1.5 text-sm text-muted-foreground">
+            Open the project list
+            <ChevronRightIcon className="size-4" />
+          </CardContent>
         </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Blueprints locked</CardDescription>
-            <CardTitle className="text-2xl font-semibold">{totals.lockedBlueprintCount}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Open Foundation breaches</CardDescription>
-            <CardTitle className="text-2xl font-semibold" data-testid="open-violation-count">
-              {totals.openViolationCount}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Worst current drift</CardDescription>
-            <CardTitle className="text-2xl font-semibold">
-              {totals.worstBand ? (
-                <DeviationBadge band={totals.worstBand} />
-              ) : (
-                <span className="text-base font-medium text-muted-foreground">No data yet</span>
-              )}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-      </div>
+      </Link>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Projects</CardTitle>
-          <CardDescription>
-            {totals.lastCapturedAt
-              ? `Last capture ${relativeTime(totals.lastCapturedAt)}.`
-              : "Nothing captured yet."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="divide-y divide-border" data-testid="overview-projects">
-            {data.items.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <Link
-                    href={projectHref(item.id)}
-                    className="font-medium underline-offset-2 hover:underline"
-                  >
-                    {item.name}
-                  </Link>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    {item.isLocked ? (
-                      <Badge variant="outline" className="gap-1">
-                        <LockIcon className="size-3" />
-                        Blueprint v{item.blueprintVersion} locked
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline">No Blueprint locked</Badge>
-                    )}
-                    {item.openViolations > 0 ? (
-                      <Badge variant="destructive" className="gap-1">
-                        <AlertTriangleIcon className="size-3" />
-                        {item.openViolations} open
-                      </Badge>
-                    ) : null}
-                    <span className="inline-flex items-center gap-1">
-                      <RefreshCwIcon className="size-3" />
-                      {item.latestAt ? `captured ${relativeTime(item.latestAt)}` : "Never captured"}
-                    </span>
-                  </div>
-                </div>
-                {item.latestBand ? (
-                  <DeviationBadge band={item.latestBand} />
-                ) : (
-                  <span className="text-xs text-muted-foreground">No drift data</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
+      {/*
+        Blueprints and Foundation breaches report and stop: no page filters by
+        either, so linking them somewhere unfiltered would make the number look
+        like a filter it is not. Worst drift is the exception - it belongs to one
+        specific project, and that project's Drift is exactly what the reader who
+        clicks it wants to see. The project switcher in the page's own header
+        takes them anywhere else from there.
+      */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatTile
+          label="Blueprints"
+          testId="project-count"
+          footnote={blueprintFootnote(totals)}
+        >
+          {totals.lockedBlueprintCount}
+        </StatTile>
+        <StatTile label="Open Foundation breaches" testId="open-violation-count">
+          {totals.openViolationCount}
+        </StatTile>
+        <StatTile
+          label="Worst current drift"
+          href={totals.worstProjectId ? `/projects/${totals.worstProjectId}/drift` : undefined}
+          footnote={totals.worstProjectName ?? undefined}
+        >
+          {totals.worstBand ? (
+            <DeviationBadge band={totals.worstBand} />
+          ) : (
+            <span className="text-base font-medium text-muted-foreground">No data yet</span>
+          )}
+        </StatTile>
+      </div>
     </div>
   );
 }

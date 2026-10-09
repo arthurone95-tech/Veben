@@ -27,8 +27,26 @@ import { PanelLeftIcon } from "lucide-react"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
-const SIDEBAR_WIDTH = "16rem"
-const SIDEBAR_WIDTH_MOBILE = "18rem"
+/**
+ * The sidebar scales with the window instead of taking a fixed bite out of it.
+ *
+ * A flat 16rem is fine on a maximised desktop and ruinous on a half-screen
+ * window: at 960px wide it is a quarter of the page, and below the 768px mobile
+ * breakpoint the sheet's 18rem becomes well over half of the window, which is
+ * the part the reader opened the sidebar to see.
+ *
+ * `clamp` keeps the full 16rem wherever there is room for it, so the wide-screen
+ * layout is unchanged, and narrows only when the window genuinely is narrow. The
+ * floor is 12rem: below that the labels start truncating, and a sidebar you
+ * cannot read is worse than one that covers a lot.
+ */
+const SIDEBAR_WIDTH = "clamp(12rem, 22vw, 16rem)"
+/**
+ * The sheet is a drawer, so it may cover most of a phone - but not most of a
+ * narrow desktop window, which is a different situation wearing the same
+ * breakpoint.
+ */
+const SIDEBAR_WIDTH_MOBILE = "min(18rem, 80vw)"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 

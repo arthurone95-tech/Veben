@@ -93,3 +93,61 @@ describe("ProjectsPage · double-submit protection", () => {
     expect(await screen.findByText("Project name is required.")).toBeInTheDocument();
   });
 });
+describe("ProjectsPage rows", () => {
+  it("opens the project from the row itself, with no dedicated button", () => {
+    // A "Open project" button in a last column meant the obvious click on the row
+    // did nothing, so leaving the page you were reading took deliberate aiming.
+    render(
+      <ProjectsPage
+        workspaces={[{ id: "ws1", name: "Workspace One" }]}
+        workspaceId="ws1"
+        projects={[
+          {
+            id: "p1",
+            name: "Existing App",
+            repoUrl: null,
+            blueprintVersion: 1,
+            isLocked: true,
+            latestScore: 0.2,
+            latestBand: "on-track",
+            latestAt: new Date().toISOString(),
+          },
+        ]}
+        query=""
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /open project/i })).not.toBeInTheDocument();
+    // The name is a real anchor, so the row is keyboard reachable and announced
+    // as a link; the row click is only the fast path.
+    expect(screen.getByRole("link", { name: "Existing App" })).toHaveAttribute(
+      "href",
+      "/projects/p1",
+    );
+  });
+
+  it("keeps the row details the user needs before opening", () => {
+    render(
+      <ProjectsPage
+        workspaces={[{ id: "ws1", name: "Workspace One" }]}
+        workspaceId="ws1"
+        projects={[
+          {
+            id: "p1",
+            name: "Existing App",
+            repoUrl: null,
+            blueprintVersion: 1,
+            isLocked: true,
+            latestScore: 0.2,
+            latestBand: "on-track",
+            latestAt: new Date().toISOString(),
+          },
+        ]}
+        query=""
+      />,
+    );
+
+    expect(screen.getByText("v1")).toBeInTheDocument();
+    expect(screen.getByText("locked")).toBeInTheDocument();
+  });
+});

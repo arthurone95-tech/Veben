@@ -148,29 +148,47 @@ export function ProjectsPage({
                     <TableHead className="w-[16%] min-w-24 text-center">
                       Drift
                     </TableHead>
-                    <TableHead className="w-20 text-center">
-                      Actions
-                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {visible.map((p) => (
-                    <TableRow key={p.id}>
+                    <TableRow
+                      key={p.id}
+                      // The whole row is the link. A dedicated "Open project"
+                      // button meant the obvious click did nothing, so everyone
+                      // had to aim at a small target in the last column to leave
+                      // the page they were already reading.
+                      className="cursor-pointer"
+                      data-testid={`project-row-${p.id}`}
+                      onClick={() => router.push(projectHref(p.id))}
+                    >
                       <TableCell className="font-medium">
-                        <span className="block max-w-56 truncate">{p.name}</span>
+                        {/* A real anchor, so the row is reachable by keyboard and
+                            announced as a link; the row click is the fast path. */}
+                        <Link
+                          href={projectHref(p.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          className="block max-w-56 truncate underline-offset-2 hover:underline"
+                        >
+                          {p.name}
+                        </Link>
                       </TableCell>
                       <TableCell className="hidden lg:table-cell">
-                        <ProjectRepoDialog
-                          projectId={p.id}
-                          name={p.name}
-                          repoUrl={p.repoUrl}
-                          onDone={() => router.refresh()}
-                          onSaved={(repoUrl) =>
-                            setRows((prev) =>
-                              prev.map((r) => (r.id === p.id ? { ...r, repoUrl } : r)),
-                            )
-                          }
-                        />
+                        {/* Stops the row's click from firing when the user opens
+                            the repository editor instead of the project. */}
+                        <div onClick={(e) => e.stopPropagation()}>
+                          <ProjectRepoDialog
+                            projectId={p.id}
+                            name={p.name}
+                            repoUrl={p.repoUrl}
+                            onDone={() => router.refresh()}
+                            onSaved={(repoUrl) =>
+                              setRows((prev) =>
+                                prev.map((r) => (r.id === p.id ? { ...r, repoUrl } : r)),
+                              )
+                            }
+                          />
+                        </div>
                       </TableCell>
                       <TableCell className="text-center">
                         {p.blueprintVersion ? (
@@ -190,23 +208,6 @@ export function ProjectsPage({
                         ) : (
                           <span className="text-sm text-muted-foreground">No data</span>
                         )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-center gap-1">
-                          {/* One canonical entry point per project: its overview.
-                              Blueprint and Drift used to be the two shortcuts
-                              here, which made it ambiguous which one was the
-                              project's home. */}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8"
-                            nativeButton={false}
-                            render={<Link href={projectHref(p.id)} />}
-                          >
-                            Open project
-                          </Button>
-                        </div>
                       </TableCell>
                     </TableRow>
                   ))}

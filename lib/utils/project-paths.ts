@@ -8,12 +8,51 @@
 
 /** Canonical project sections, in sidebar order. An empty slug is Project Overview. */
 export const PROJECT_SECTIONS = [
-  { slug: "", label: "Project Overview" },
+  // "Overview", not "Project Overview": the group it sits in already says which
+  // project. Labelling both the group and the item with "Project" is what made
+  // two unrelated rows ("Overview" and "Project Overview") read as the same page.
+  { slug: "", label: "Overview" },
   { slug: "blueprint", label: "Blueprint" },
   { slug: "drift", label: "Drift" },
   { slug: "as-built", label: "As-Built" },
   { slug: "inspect", label: "Inspect" },
   { slug: "history", label: "History" },
+] as const;
+
+/**
+ * Workspace-level pages that live *under* another workspace page.
+ *
+ * `Projects` is the only one, and it is a subpage of Overview rather than a
+ * sibling of it: Overview is the workspace's landing page and Projects is where
+ * that workspace's projects are managed, so nesting it says the relationship
+ * instead of leaving two equal-looking rows. It appears only once the user is in
+ * the projects area - the Overview card that leads there is the way in.
+ *
+ * `scope: true` keeps it marked while the user is inside one of its projects,
+ * because the whole project tree hangs off it. The ordinary workspace rule
+ * deliberately un-marks a workspace row inside a project; this is the exception.
+ */
+export const WORKSPACE_SUBPAGES = [
+  { href: "/projects", label: "Projects", nested: true, scope: true },
+] as const;
+
+/**
+ * Project pages that live *inside* a section rather than beside it.
+ *
+ * These are listed in the sidebar indented under their parent section and named
+ * as their own crumb, because the URL already nests them and the navigation
+ * should say so. `exact` means the parent section gives up its active state
+ * while the nested page is open, so the sidebar never shows two current rows.
+ *
+ * `contextual`: this row is a child of Drift but is also reachable from the
+ * Drift dashboard's own "View all violations" card. Showing it permanently in
+ * the sidebar therefore advertised a page that was one click away and had no
+ * business competing with its parent section for the same attention. It appears
+ * only while the user is on it, where it reads as "you are here" rather than
+ * as another destination.
+ */
+export const PROJECT_SUBPAGES = [
+  { sectionPath: "drift/foundation-violations", label: "Foundation Violations", exact: true, contextual: true },
 ] as const;
 
 /** Canonical URL for a project, optionally on one of its sections. */

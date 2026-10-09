@@ -195,14 +195,31 @@ export async function getWorkspaceOverviewAction(workspaceId: string) {
           })
           .from(deviations)
           .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
-          .where(inArray(snapshots.projectId, projectIds))
+          .where(
+            and(
+              inArray(snapshots.projectId, projectIds),
+              // Production only. An inspection capture also writes a `deviations`
+              // row, and this query is newest-first, so without this filter a Ref
+              // Capture would become the workspace's headline drift while the
+              // Projects table (which filters) kept showing the production score -
+              // the same project reporting two different figures on two screens.
+              eq(snapshots.source, "production"),
+            ),
+          )
           .orderBy(desc(snapshots.capturedAt))
       : Promise.resolve([]),
     projectIds.length
       ? db
           .select({ projectId: snapshots.projectId, at: snapshots.capturedAt })
           .from(snapshots)
-          .where(inArray(snapshots.projectId, projectIds))
+          .where(
+            and(
+              inArray(snapshots.projectId, projectIds),
+              // Same reason: "last capture" is a claim about the canonical As-Built,
+              // not about whichever ref happened to be inspected most recently.
+              eq(snapshots.source, "production"),
+            ),
+          )
           .orderBy(desc(snapshots.capturedAt))
       : Promise.resolve([]),
     projectIds.length
@@ -251,15 +268,23 @@ export async function getWorkspaceOverviewAction(workspaceId: string) {
     };
   });
 
-  const bands = items.map((i) => i.latestBand).filter((b): b is NonNullable<typeof b> => b !== null);
-  // "Worst" is ordered by severity, not alphabetically.
+  // "Worst" is ordered by severity, not alphabetically, and the item is kept rather
+  // than just the band: the Overview tile has to know *which* project it is
+  // worst, or it can only lead to an unfiltered list.
   const severity: Record<string, number> = { "on-track": 0, minor: 1, major: 2 };
-  const worstBand =
-    bands.length === 0
+  const worstItem =
+    items.length === 0
       ? null
-      : bands.reduce((worst, band) =>
-          severity[band] > severity[worst] ? band : worst,
+      : items.reduce((worst, item) =>
+          item.latestBand && worst.latestBand
+            ? severity[item.latestBand] > severity[worst.latestBand!]
+              ? item
+              : worst
+            : item.latestBand
+              ? item
+              : worst,
         );
+  const worstBand = worstItem?.latestBand ?? null;
 
   return {
     workspaceName: workspace.name,
@@ -269,6 +294,11 @@ export async function getWorkspaceOverviewAction(workspaceId: string) {
       lockedBlueprintCount: items.filter((i) => i.isLocked).length,
       openViolationCount: items.reduce((sum, i) => sum + i.openViolations, 0),
       worstBand,
+      // Which project produced the worst band, so the Overview tile can open that
+      // project's Drift. Without it the tile could only lead to the unfiltered
+      // list, which is not what a reader who clicked a *specific* worst wants.
+      worstProjectId: worstBand ? (worstItem?.id ?? null) : null,
+      worstProjectName: worstBand ? (worstItem?.name ?? null) : null,
       lastCapturedAt: items
         .map((i) => lastCaptureByProject.get(i.id)?.toISOString() ?? null)
         .filter((at): at is string => at !== null)
@@ -300,13 +330,16 @@ export async function getProjectOverviewAction(projectId: string) {
       .select({ score: deviations.score, method: deviations.method, at: snapshots.capturedAt })
       .from(deviations)
       .innerJoin(snapshots, eq(snapshots.id, deviations.snapshotId))
-      .where(eq(snapshots.projectId, id))
+      .where(and(eq(snapshots.projectId, id), eq(snapshots.source, "production")))
       .orderBy(desc(snapshots.capturedAt))
       .limit(1),
     db
       .select({ at: snapshots.capturedAt })
       .from(snapshots)
-      .where(eq(snapshots.projectId, id))
+      // Production only, for the same reason as the Deviation read above: an
+      // inspection capture is request-scoped and must never become the project's
+      // canonical "last capture" (docs/14 #105).
+      .where(and(eq(snapshots.projectId, id), eq(snapshots.source, "production")))
       .orderBy(desc(snapshots.capturedAt))
       .limit(1),
     db

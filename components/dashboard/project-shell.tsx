@@ -5,13 +5,36 @@ import * as React from "react";
 import { ProjectSwitcher } from "@/components/dashboard/project-switcher";
 import { PageBreadcrumb } from "@/components/shared/page-breadcrumb";
 import { Skeleton } from "@/components/ui/skeleton";
-import { PROJECT_SECTIONS, projectHref, sectionFromProjectPath } from "@/lib/utils/project-paths";
+import {
+  PROJECT_SECTIONS,
+  PROJECT_SUBPAGES,
+  projectHref,
+  sectionFromProjectPath,
+} from "@/lib/utils/project-paths";
 
-/** Human label for a section segment, or null when it is not a known section. */
-function labelForSection(section: string): string | null {
-  if (section === "") return "Project Overview";
-  const root = section.split("/")[0];
-  return PROJECT_SECTIONS.find((s) => s.slug === root)?.label ?? null;
+/**
+ * The crumbs for a project section path.
+ *
+ * A nested page names its parent section and then itself, so the bar reads
+ * "Project / Drift / Foundation Violations" and the way back to Drift is a real
+ * breadcrumb link. That is deliberate: a page-level "Back to <parent>" button
+ * duplicates the crumb and drifts out of step with it.
+ */
+function breadcrumbForSection(section: string, projectId: string): { label: string; href?: string }[] {
+  if (section === "") return [{ label: "Project Overview" }];
+
+  const [root, ...rest] = section.split("/");
+  const known = PROJECT_SECTIONS.find((s) => s.slug === root);
+  if (!known) return [];
+
+  if (rest.length === 0) return [{ label: known.label }];
+
+  // The parent crumb stays a link back to the section's own page.
+  const nested = PROJECT_SUBPAGES.find((p) => p.sectionPath === section);
+  return [
+    { label: known.label, href: projectHref(projectId, root) },
+    { label: nested?.label ?? rest.join("/") },
+  ];
 }
 
 /** The project id a project-scoped pathname refers to. */
@@ -42,7 +65,6 @@ export function ProjectShell({
 }) {
   const pathname = usePathname() ?? "";
   const section = sectionFromProjectPath(pathname) ?? "";
-  const sectionLabel = labelForSection(section);
   const rootHref = projectHref(projectId);
 
   // During a soft navigation the previous page stays mounted until the new
@@ -60,7 +82,7 @@ export function ProjectShell({
         <PageBreadcrumb
           items={[
             { label: projectName, href: rootHref },
-            ...(sectionLabel ? [{ label: sectionLabel }] : []),
+            ...breadcrumbForSection(section, projectId),
           ]}
         />
         <ProjectSwitcher projects={projects} projectId={projectId} />
