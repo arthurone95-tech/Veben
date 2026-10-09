@@ -89,21 +89,31 @@ describe("FoundationCycleCard", () => {
     it("always shows what the scan found", () => {
       render(<FoundationCycleCard cycle={cycle()} projectId="p1" />);
 
-      const detection = screen.getByTestId("detection-block");
-      expect(detection).toHaveTextContent("A credential literal was committed.");
-      expect(detection).toHaveTextContent("deterministic");
-      expect(detection).toHaveTextContent("config/secrets.ts");
+      // The summary, the method and the matched file all stay visible - the
+      // collapsed row carries the summary and the method, the expanded block
+      // names the file. What changed is that they are no longer stated twice:
+      // opening the details used to repeat the collapsed row verbatim above the
+      // evidence, which pushed the evidence down.
+      expect(screen.getByText("A credential literal was committed.")).toBeInTheDocument();
+      expect(screen.getByText("deterministic")).toBeInTheDocument();
+      expect(screen.getByTestId("detection-block")).toHaveTextContent("config/secrets.ts");
     });
 
     it("separates the first breaching commit from the latest commit seen", () => {
       render(<FoundationCycleCard cycle={cycle()} projectId="p1" />);
 
+      // Without these labels the newer commit reads as the breaching one, so
+      // both must remain present and distinct. The first is labelled in the
+      // collapsed row; the latest needs the expanded block, because the row has
+      // no room for it.
+      expect(screen.getByText("First breach")).toBeInTheDocument();
+      expect(screen.getByText("aaaaaaa")).toBeInTheDocument();
+
       const detection = screen.getByTestId("detection-block");
-      // Without these labels the newer commit reads as the breaching one.
-      expect(detection).toHaveTextContent("First breaching commit");
-      expect(detection).toHaveTextContent("aaaaaaa");
       expect(detection).toHaveTextContent("Latest breach seen at");
       expect(detection).toHaveTextContent("bbbbbbb");
+      // The first commit is not repeated here.
+      expect(detection).not.toHaveTextContent("aaaaaaa");
     });
 
     it("offers the examined paths as evidence", () => {
@@ -249,7 +259,9 @@ describe("FoundationCycleCard", () => {
     render(<FoundationCycleCard cycle={cycle({ isRuleActive: false })} projectId="p1" />);
 
     expect(screen.getByText(/currently paused/)).toBeInTheDocument();
-    expect(screen.getByTestId("detection-block")).toHaveTextContent("A credential literal was committed.");
+    // Pausing changes nothing about what was recorded.
+    expect(screen.getByText("A credential literal was committed.")).toBeInTheDocument();
+    expect(screen.getByTestId("detection-block")).toHaveTextContent("config/secrets.ts");
   });
 });
 

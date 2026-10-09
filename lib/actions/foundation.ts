@@ -10,6 +10,7 @@ import { trackEvent } from "@/lib/analytics/server";
 import { APP_EVENTS } from "@/lib/analytics/events";
 import { decryptSecret } from "@/lib/connectors/credentials";
 import { GitHubRepoUrlSchema } from "@/lib/connectors/schemas";
+import { fetchGitHubCommitDetail } from "@/lib/connectors/github";
 import {
   resolveResolutionMode,
   runFoundationResolutionPass,
@@ -239,7 +240,6 @@ function iso(value: Date | null | undefined): string | null {
  * read as a recorded fact.
  */
 function toCycleRow(row: FoundationCycleDbRow): FoundationViolationListRow {
-  const method = toResolutionMethod(row.resolutionMethod);
   return {
     id: row.id,
     rule: row.rule,
@@ -258,20 +258,34 @@ function toCycleRow(row: FoundationCycleDbRow): FoundationViolationListRow {
       latestCommitMessage: row.commitMessage || null,
       examinedPaths: strList(readObject(row.evidence)?.examinedPaths, 20),
     },
-    // A row whose method is not one the UI knows is presented as carrying no
-    // resolution, rather than being guessed at from `verdict`.
-    resolution:
-      method === null
-        ? null
-        : {
-            method,
-            resolvedBy: row.resolvedBy || null,
-            resolvedAt: iso(row.resolvedAt),
-            note: row.resolutionNote || null,
-            resolutionCommitSha: row.resolutionCommitSha || null,
-            automaticProof: method === "current_state" ? toAutomaticProof(row.resolutionEvidence) : null,
-            humanProof: method === "current_state" ? null : toHumanProof(row.resolutionEvidence),
-          },
+    resolution: toResolutionView(row),
+  };
+}
+
+/**
+ * The resolution record of one stored row, or null when it carries none.
+ *
+ * Shared by the list readers and the Inspect read so a closed cycle is described
+ * identically wherever it is opened. A row whose method is not one the UI knows
+ * is presented as carrying no resolution, rather than being guessed at from
+ * `verdict`.
+ */
+function toResolutionView(
+  row: Pick<
+    FoundationCycleDbRow,
+    "resolutionMethod" | "resolvedBy" | "resolvedAt" | "resolutionNote" | "resolutionCommitSha" | "resolutionEvidence"
+  >,
+): FoundationResolutionView | null {
+  const method = toResolutionMethod(row.resolutionMethod);
+  if (method === null) return null;
+  return {
+    method,
+    resolvedBy: row.resolvedBy || null,
+    resolvedAt: iso(row.resolvedAt),
+    note: row.resolutionNote || null,
+    resolutionCommitSha: row.resolutionCommitSha || null,
+    automaticProof: method === "current_state" ? toAutomaticProof(row.resolutionEvidence) : null,
+    humanProof: method === "current_state" ? null : toHumanProof(row.resolutionEvidence),
   };
 }
 
@@ -1002,6 +1016,241 @@ export async function resolveFoundationViolationAction(
 
   revalidatePaths();
   return { ok: true, method: outcome.method };
+}
+
+/**
+ * Everything the Foundation-specific inspect dialog shows about one violation.
+ *
+ * Assembled from stored rows, plus a bounded commit-detail read for the diff of
+ * the matched files. Nothing here is inferred: a field the scan could not
+ * establish is absent rather than filled in, because this dialog is where a
+ * reader goes to find out *why* Veben believes a rule is breached.
+ */
+export interface FoundationInspectView {
+  id: string;
+  rule: string;
+  status: string;
+  cycle: number;
+  isRuleActive: boolean | null;
+  /** The stored verdict and the method that produced it. */
+  verdict: string | null;
+  method: string | null;
+  /** Which evaluator actually decided this - not the Blueprint. */
+  evaluator: string | null;
+  summary: string | null;
+  matchedFiles: string[];
+  /** Paths the evaluator actually examined, when it recorded the set. */
+  examinedPaths: string[];
+  detectedAt: string;
+  firstCommitSha: string | null;
+  latestCommitSha: string | null;
+  /** Branches the repository-wide pass read, when detection was repo-wide. */
+  branches: { name: string; commitSha: string; readable: boolean }[];
+  /** False when the repository could not be fully read. */
+  coverageComplete: boolean | null;
+  unknownBecause: string | null;
+  /** Commits the evaluator cited as the basis of the verdict. */
+  evidenceCommits: { sha: string; message: string }[];
+  /** The offending commit, from the project's own stored commit metadata. */
+  commit: { sha: string; message: string; author: string; branch: string } | null;
+  /** Bounded patch for the matched files only, when GitHub could be read. */
+  diffs: { path: string; status: string; patch: string | null }[];
+  /** Set when the diff could not be read, so its absence is stated not implied. */
+  diffsUnavailable: string | null;
+  /** How the cycle ended. Never a claim that the repository is now clean. */
+  closure: { method: string; note: string | null; resolvedAt: string | null } | null;
+  /**
+   * The recorded resolution proof, projected exactly as the violations page
+   * projects it (`toResolutionView`), so the two surfaces show the same proof.
+   * Null unless the cycle carries a resolution method.
+   */
+  resolution: FoundationResolutionView | null;
+}
+
+/** Matched files shown, and the patch cap - both match the Foundation evidence. */
+const INSPECT_DIFF_PATH_LIMIT = 20;
+const INSPECT_PATCH_CAP = 1024;
+
+function readObjectValue(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * The Foundation-specific inspect read.
+ *
+ * `projectId` and `violationId` are both client-supplied and both checked: the
+ * violation must belong to a project the signed-in user owns, or this returns
+ * null without revealing whether the row exists at all - the same rule
+ * `resolveFoundationViolationAction` follows, so a guessed id cannot read another
+ * project's breach.
+ *
+ * Strictly read-only. It creates no inspection row, appends no lifecycle event
+ * and changes no status, which is what lets the Deviation inspect workflow keep
+ * its own causal trace untouched.
+ */
+export async function getFoundationInspectAction(
+  projectId: string,
+  violationId: string,
+): Promise<FoundationInspectView | null> {
+  const userId = await requireUserId();
+  const access = await getProjectWithAccess(userId, projectId);
+  if (!access) return null;
+
+  const row = (
+    await db
+      .select()
+      .from(foundationViolations)
+      .where(
+        and(
+          eq(foundationViolations.id, violationId),
+          eq(foundationViolations.projectId, projectId),
+        ),
+      )
+      .limit(1)
+  )[0];
+  if (!row) return null;
+
+  const commitRow = row.commitSha
+    ? (
+        await db
+          .select({
+            sha: commits.sha,
+            message: commits.message,
+            author: commits.author,
+            branch: commits.branch,
+          })
+          .from(commits)
+          .where(and(eq(commits.sha, row.commitSha), eq(commits.projectId, projectId)))
+          .limit(1)
+      )[0]
+    : null;
+
+  const evidence = readObjectValue(row.evidence);
+  const matched = Array.isArray(row.matchedFiles)
+    ? row.matchedFiles.filter((f): f is string => typeof f === "string" && f.length > 0)
+    : [];
+  const branches = Array.isArray(evidence?.branches)
+    ? (evidence!.branches as { name?: unknown; commitSha?: unknown; readable?: unknown }[])
+        .filter((b) => b && typeof b.name === "string")
+        .map((b) => ({
+          name: b.name as string,
+          commitSha: typeof b.commitSha === "string" ? b.commitSha : "",
+          readable: b.readable !== false,
+        }))
+    : [];
+
+  // The diff is the one thing not already stored. It is read for the matched
+  // files only, and every failure mode degrades to an explanation rather than an
+  // empty section that reads as "this commit changed nothing".
+  let diffs: FoundationInspectView["diffs"] = [];
+  let diffsUnavailable: string | null = null;
+  const shaForDiff = row.commitSha || row.firstCommitSha || row.latestCommitSha;
+  if (shaForDiff && matched.length > 0) {
+    const repo = access.project.repoUrl
+      ? GitHubRepoUrlSchema.safeParse(access.project.repoUrl)
+      : null;
+    if (!repo?.success) {
+      diffsUnavailable = "This project has no repository URL, so the commit diff cannot be read.";
+    } else {
+      const [credential] = await db
+        .select({ accessToken: connectorCredentials.accessToken })
+        .from(connectorCredentials)
+        .where(
+          and(
+            eq(connectorCredentials.workspaceId, access.workspaceId),
+            eq(connectorCredentials.provider, "github"),
+          ),
+        )
+        .limit(1);
+      if (!credential) {
+        diffsUnavailable =
+          "GitHub is not connected for this workspace, so the commit diff cannot be read.";
+      } else {
+        try {
+          const token = await decryptSecret(credential.accessToken);
+          const files = await fetchGitHubCommitDetail(token, repo.data, shaForDiff);
+          const wanted = new Set(matched);
+          diffs = files
+            .filter((f) => wanted.has(f.filename))
+            .slice(0, INSPECT_DIFF_PATH_LIMIT)
+            .map((f) => ({
+              path: f.filename,
+              status: f.status,
+              patch: f.patch ? f.patch.slice(0, INSPECT_PATCH_CAP) : null,
+            }));
+          if (files.length === 0) {
+            diffsUnavailable = "GitHub returned no file list for this commit.";
+          }
+        } catch {
+          diffsUnavailable = "The commit diff could not be read from GitHub.";
+        }
+      }
+    }
+  }
+
+  const method = toResolutionMethod(row.resolutionMethod);
+  const closure =
+    method === null && row.status === "satisfied"
+      ? { method: "satisfied", note: null, resolvedAt: row.resolvedAt?.toISOString() ?? null }
+      : method
+        ? {
+            method,
+            note: row.resolutionNote || null,
+            resolvedAt: row.resolvedAt?.toISOString() ?? null,
+          }
+        : null;
+
+  // A superseded row has no rule row left to read, which is itself the fact the
+  // dialog needs to explain the status rather than render a bare badge.
+  const isRuleActive =
+    row.foundationId === null
+      ? null
+      : ((await db
+          .select({ isActive: foundations.isActive })
+          .from(foundations)
+          .where(eq(foundations.id, row.foundationId))
+          .limit(1))[0]?.isActive ?? null);
+
+  const citedCommits = Array.isArray(evidence?.commits)
+    ? (evidence!.commits as { sha?: unknown; message?: unknown }[])
+        .filter((c) => c && typeof c.sha === "string")
+        .slice(0, 10)
+        .map((c) => ({
+          sha: c.sha as string,
+          message: typeof c.message === "string" ? c.message : "",
+        }))
+    : [];
+
+  return {
+    id: row.id,
+    rule: row.rule,
+    status: row.status,
+    cycle: typeof row.cycle === "number" ? row.cycle : 1,
+    isRuleActive,
+    verdict: row.verdict || null,
+    method: row.method || null,
+    evaluator: typeof evidence?.evaluator === "string" ? evidence.evaluator : null,
+    summary: row.summary || null,
+    matchedFiles: matched,
+    examinedPaths: Array.isArray(evidence?.examinedPaths)
+      ? evidence!.examinedPaths.filter((p): p is string => typeof p === "string")
+      : [],
+    detectedAt: row.detectedAt?.toISOString() ?? row.createdAt.toISOString(),
+    firstCommitSha: row.firstCommitSha || null,
+    latestCommitSha: row.latestCommitSha || null,
+    branches,
+    coverageComplete:
+      typeof evidence?.coverageComplete === "boolean" ? evidence.coverageComplete : null,
+    unknownBecause: typeof evidence?.unknownBecause === "string" ? evidence.unknownBecause : null,
+    evidenceCommits: citedCommits,
+    commit: commitRow ?? null,
+    diffs,
+    diffsUnavailable,
+    closure,
+    resolution: toResolutionView(row),
+  };
 }
 
 function revalidatePaths() {

@@ -18,6 +18,19 @@ import type {
   FoundationViolationsPageResult,
 } from "@/lib/actions/foundation";
 
+/**
+ * Which cycle is expanded, shared by every list on the page.
+ *
+ * One id for the whole page rather than one flag per row: opening a cycle
+ * closes whichever one was open, including across the Open, Resolved and
+ * Dismissed lists in the "All" view. Cycle ids are unique, so a single value
+ * cannot expand two rows.
+ */
+interface Expansion {
+  expandedId: string | null;
+  onToggle: (id: string, expanded: boolean) => void;
+}
+
 /** Paused rules and the breaches they are holding, disclosed rather than hidden. */
 function ParkedNote({ pausedRules, parked }: { pausedRules: number; parked: number }) {
   if (pausedRules === 0) return null;
@@ -48,9 +61,11 @@ function ParkedNote({ pausedRules, parked }: { pausedRules: number; parked: numb
 function OpenCycles({
   result,
   projectId,
+  expansion,
 }: {
   result: FoundationViolationsPageResult;
   projectId: string;
+  expansion: Expansion;
 }) {
   const pausedRules = result.state === "unauthorized" ? 0 : result.pausedRules;
   const parked = result.state === "violations" ? result.parkedByPausedRules : 0;
@@ -116,7 +131,13 @@ function OpenCycles({
       >
         {result.violations.map((v) => (
           <li key={v.id}>
-            <FoundationCycleCard cycle={v} projectId={projectId} showActions />
+            <FoundationCycleCard
+              cycle={v}
+              projectId={projectId}
+              showActions
+              expanded={expansion.expandedId === v.id}
+              onExpandedChange={(next) => expansion.onToggle(v.id, next)}
+            />
           </li>
         ))}
       </ul>
@@ -161,10 +182,12 @@ function ResolvedCycles({
   cycles,
   truncated,
   projectId,
+  expansion,
 }: {
   cycles: FoundationViolationListRow[];
   truncated?: boolean;
   projectId: string | null;
+  expansion: Expansion;
 }) {
   if (cycles.length === 0) {
     return (
@@ -195,7 +218,12 @@ function ResolvedCycles({
       >
         {cycles.map((c) => (
           <li key={c.id}>
-            <FoundationCycleCard cycle={c} projectId={projectId ?? ""} />
+            <FoundationCycleCard
+              cycle={c}
+              projectId={projectId ?? ""}
+              expanded={expansion.expandedId === c.id}
+              onExpandedChange={(next) => expansion.onToggle(c.id, next)}
+            />
           </li>
         ))}
       </ul>
@@ -207,10 +235,12 @@ function DismissedCycles({
   cycles,
   truncated,
   projectId,
+  expansion,
 }: {
   cycles: FoundationViolationListRow[];
   truncated?: boolean;
   projectId: string | null;
+  expansion: Expansion;
 }) {
   if (cycles.length === 0) {
     return (
@@ -241,7 +271,12 @@ function DismissedCycles({
       >
         {cycles.map((c) => (
           <li key={c.id}>
-            <FoundationCycleCard cycle={c} projectId={projectId ?? ""} />
+            <FoundationCycleCard
+              cycle={c}
+              projectId={projectId ?? ""}
+              expanded={expansion.expandedId === c.id}
+              onExpandedChange={(next) => expansion.onToggle(c.id, next)}
+            />
           </li>
         ))}
       </ul>
@@ -261,6 +296,17 @@ export function FoundationViolationsPage({
   closed: FoundationClosedCyclesResult | null;
 }) {
   const [view, setView] = React.useState<"open" | "resolved" | "dismissed" | "all">("open");
+  const [expandedId, setExpandedId] = React.useState<string | null>(null);
+  const expansion = React.useMemo<Expansion>(
+    () => ({
+      expandedId,
+      // Closing only clears the id if it is still this row's, so a late close
+      // from a row that was already replaced cannot collapse the new one.
+      onToggle: (id, expanded) =>
+        setExpandedId((current) => (expanded ? id : current === id ? null : current)),
+    }),
+    [expandedId],
+  );
 
   const openCycles: FoundationViolationListRow[] = result?.state === "violations" ? result.violations : [];
   const historyUnauthorized = closed?.state === "unauthorized";
@@ -324,7 +370,11 @@ export function FoundationViolationsPage({
                   size="sm"
                   variant={view === v.id ? "default" : "ghost"}
                   aria-pressed={view === v.id}
-                  onClick={() => setView(v.id)}
+                  onClick={() => {
+                    setView(v.id);
+                    // A row left open in another view should not reappear open.
+                    setExpandedId(null);
+                  }}
                 >
                   {v.label}
                   <span className="text-xs opacity-70">{v.count}</span>
@@ -333,7 +383,7 @@ export function FoundationViolationsPage({
             </div>
 
             {view === "open" ? (
-              <OpenCycles result={result} projectId={projectId} />
+              <OpenCycles result={result} projectId={projectId} expansion={expansion} />
             ) : view === "resolved" ? (
               <>
                 <HistoryGate unauthorized={historyUnauthorized} />
@@ -342,6 +392,7 @@ export function FoundationViolationsPage({
                     cycles={resolvedCycles}
                     truncated={closed?.state === "cycles" ? closed.truncated : false}
                     projectId={projectId}
+                    expansion={expansion}
                   />
                 ) : null}
               </>
@@ -353,6 +404,7 @@ export function FoundationViolationsPage({
                     cycles={dismissedCycles}
                     truncated={closed?.state === "cycles" ? closed.truncated : false}
                     projectId={projectId}
+                    expansion={expansion}
                   />
                 ) : null}
               </>
@@ -363,7 +415,7 @@ export function FoundationViolationsPage({
                     <CardTitle className="text-sm font-medium text-muted-foreground">Open</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <OpenCycles result={result} projectId={projectId} />
+                    <OpenCycles result={result} projectId={projectId} expansion={expansion} />
                   </CardContent>
                 </Card>
                 <Card>
@@ -379,6 +431,7 @@ export function FoundationViolationsPage({
                       cycles={resolvedCycles}
                       truncated={closed?.state === "cycles" ? closed.truncated : false}
                       projectId={projectId}
+                      expansion={expansion}
                     />
                   ) : null}
                   </CardContent>
@@ -396,6 +449,7 @@ export function FoundationViolationsPage({
                         cycles={dismissedCycles}
                         truncated={closed?.state === "cycles" ? closed.truncated : false}
                         projectId={projectId}
+                        expansion={expansion}
                       />
                     ) : null}
                   </CardContent>

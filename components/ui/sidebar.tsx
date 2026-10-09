@@ -28,25 +28,32 @@ import { PanelLeftIcon } from "lucide-react"
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 /**
- * The sidebar scales with the window instead of taking a fixed bite out of it.
+ * One width, at every window size.
  *
- * A flat 16rem is fine on a maximised desktop and ruinous on a half-screen
- * window: at 960px wide it is a quarter of the page, and below the 768px mobile
- * breakpoint the sheet's 18rem becomes well over half of the window, which is
- * the part the reader opened the sidebar to see.
+ * The sidebar is the same slim 16rem on a huge monitor, on a half-width window
+ * and in the mobile drawer. It used to be two different formulas - a viewport
+ * scaled `clamp(12rem, 22vw, 16rem)` on desktop and `min(18rem, 80vw)` for the
+ * drawer - which meant the sidebar changed shape as the window shrank:
  *
- * `clamp` keeps the full 16rem wherever there is room for it, so the wide-screen
- * layout is unchanged, and narrows only when the window genuinely is narrow. The
- * floor is 12rem: below that the labels start truncating, and a sidebar you
- * cannot read is worse than one that covers a lot.
+ * - from about 1160px down to 768px the desktop width scaled with the window, so
+ *   it took a growing share of the page rather than a constant slim strip;
+ * - below 768px the layout switches to the drawer, whose 18rem is wider than the
+ *   16rem desktop sidebar, and the `80vw` cap only bites under 360px. So the
+ *   narrower the window got, the *wider* the sidebar became, right at the point
+ *   where there is least page to spare.
+ *
+ * A single constant removes both. It is still a CSS variable, so the desktop gap,
+ * the fixed container and the offcanvas offset all read the same value and the
+ * layout does not shift when the sidebar opens or closes.
  */
-const SIDEBAR_WIDTH = "clamp(12rem, 22vw, 16rem)"
+export const SIDEBAR_WIDTH = "16rem"
 /**
- * The sheet is a drawer, so it may cover most of a phone - but not most of a
- * narrow desktop window, which is a different situation wearing the same
- * breakpoint.
+ * The drawer uses the same width. The only guard is for phones narrower than
+ * 19rem, where it leaves 3rem of page visible so there is always something to
+ * tap outside the drawer to close it; at any wider window this resolves to
+ * exactly 16rem.
  */
-const SIDEBAR_WIDTH_MOBILE = "min(18rem, 80vw)"
+export const SIDEBAR_WIDTH_MOBILE = "min(16rem, calc(100vw - 3rem))"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
@@ -206,9 +213,16 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          // Width is set inline as well as through the variable. The Sheet ships
+          // its own side-based width and max-width classes (`w-3/4`,
+          // `sm:max-w-sm`), and a `w-(--sidebar-width)` utility does not
+          // reliably outrank those; an inline style always does, so the drawer is
+          // exactly the sidebar width whatever the Sheet's defaults are.
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              width: SIDEBAR_WIDTH_MOBILE,
+              maxWidth: SIDEBAR_WIDTH_MOBILE,
             } as React.CSSProperties
           }
           side={side}

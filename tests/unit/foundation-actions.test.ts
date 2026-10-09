@@ -437,8 +437,20 @@ describe("runFoundationResolutionShadowAction", () => {
     const source = readFileSync("lib/actions/foundation.ts", "utf8");
 
     // A runtime assertion is only as good as the next edit. The snapshot commit
-    // must not reappear as a verification ref anywhere in the action module.
-    const shadowAction = source.slice(source.indexOf("export async function runFoundationResolutionShadowAction"));
+    // must not reappear as a verification ref in the shadow action.
+    //
+    // Scoped to the shadow action's own body, not everything after it: the slice
+    // used to run to end-of-file, so any later action in this module that mentions
+    // a commit - such as the Foundation inspect read, which legitimately shows
+    // which commit breached a rule - failed a guard about *verification*. The
+    // guard's meaning is about resolving against a snapshot, so it has to end
+    // where the shadow action ends.
+    const start = source.indexOf("export async function runFoundationResolutionShadowAction");
+    expect(start).toBeGreaterThan(-1);
+    const rest = source.slice(start);
+    const nextTopLevel = rest.slice(1).search(/\n(?:export (?:async )?function|export interface|export type|export const)/);
+    const shadowAction = nextTopLevel === -1 ? rest : rest.slice(0, nextTopLevel + 1);
+    expect(shadowAction).toContain("runFoundationResolutionShadowAction");
     expect(shadowAction).not.toContain("commitSha");
   });
 

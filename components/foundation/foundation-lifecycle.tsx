@@ -72,6 +72,9 @@ const EVENT_PRESENTATION: Record<
   },
 };
 
+/** Entries that fit in the lifecycle box before it starts to scroll. */
+const LIFECYCLE_VISIBLE_ENTRIES = 4;
+
 /** One entry in the trail. */
 function LifecycleEntry({ event }: { event: FoundationLifecycleEventView }) {
   const presentation = EVENT_PRESENTATION[event.event];
@@ -127,12 +130,22 @@ export function FoundationLifecycle({
   violationId,
   rule,
   projectId,
+  defaultOpen = false,
 }: {
   violationId: string;
   rule: string;
   projectId: string;
+  /**
+   * Start expanded.
+   *
+   * The cycle is the core of "what happened to this violation", so a reader who
+   * has already opened the violation's own details should not have to find a
+   * second control. The events themselves stay a list underneath, which is where
+   * any length lives.
+   */
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(defaultOpen);
   const [events, setEvents] = React.useState<FoundationLifecycleEventView[] | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -163,6 +176,20 @@ export function FoundationLifecycle({
     }
     setLoading(false);
   }
+
+  // A prop change (the row was expanded after this mounted) has to open it too,
+  // or the panel would sit empty with nothing to trigger the fetch.
+  React.useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
+
+  React.useEffect(() => {
+    if (open && events === null && !loading) void load();
+    // Deliberately not keyed on `violationId`/`projectId`: re-fetching on a
+    // project switch would fire a request per render of a long-lived page. The
+    // component is remounted by its parent's `key` when the project changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, events]);
 
   function toggle() {
     const next = !open;
@@ -197,11 +224,32 @@ export function FoundationLifecycle({
               No lifecycle events were recorded for this cycle.
             </p>
           ) : (
-            <ol className="divide-y divide-border" data-testid="lifecycle-events">
-              {events.map((event) => (
-                <LifecycleEntry key={event.id} event={event} />
-              ))}
-            </ol>
+            <>
+              {/*
+                A fixed-height window onto the trail. A cycle can carry many
+                events and a page can hold dozens of cycles, so an unbounded list
+                would push every other alert far down the page. About three
+                entries show at once (a fourth peeks, which is the cue that it
+                scrolls) and the rest scroll inside the box. It is focusable so
+                keyboard users can scroll it, and `overscroll-contain` stops the
+                page from scrolling once the end of the list is reached.
+              */}
+              <ol
+                className="max-h-72 divide-y divide-border overflow-y-auto overscroll-contain rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                data-testid="lifecycle-events"
+                tabIndex={events.length > LIFECYCLE_VISIBLE_ENTRIES ? 0 : undefined}
+                aria-label={`Lifecycle events for ${rule}`}
+              >
+                {events.map((event) => (
+                  <LifecycleEntry key={event.id} event={event} />
+                ))}
+              </ol>
+              {events.length > LIFECYCLE_VISIBLE_ENTRIES ? (
+                <p className="pt-1 text-[11px] text-muted-foreground" data-testid="lifecycle-scroll-hint">
+                  {events.length} events. Scroll to see all of them.
+                </p>
+              ) : null}
+            </>
           )}
         </div>
       ) : null}

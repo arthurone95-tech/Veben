@@ -1,10 +1,11 @@
 "use client";
 
-import { SearchCheckIcon, ShieldAlertIcon } from "lucide-react";
+import { EyeIcon, ShieldAlertIcon } from "lucide-react";
+import * as React from "react";
 import type { FoundationViolationView } from "@/lib/actions/sync";
 import { relativeTime } from "@/lib/utils/relative-time";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { TraceLauncher } from "@/components/inspect/trace-launcher";
+import { FoundationInspectDialog } from "@/components/inspect/foundation-inspect-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { projectHref } from "@/lib/utils/project-paths";
@@ -36,6 +37,11 @@ export function FoundationAlertsCard({
    *  commit join. */
   totalCount: number;
 }) {
+  // One dialog instance, pointed at whichever row was opened. Per-row dialogs
+  // would mount one closed dialog per alert and remount the whole card on click.
+  const [inspecting, setInspecting] = React.useState<string | null>(null);
+  const inspected = violations.find((v) => v.id === inspecting) ?? null;
+
   if (violations.length === 0) return null;
 
   const shown = violations.slice(0, FOUNDATION_ALERTS_PREVIEW_LIMIT);
@@ -47,7 +53,8 @@ export function FoundationAlertsCard({
   const allViolationsHref = projectHref(projectId, "drift/foundation-violations");
 
   return (
-    <Card className="border-l-2 border-l-destructive">
+    <>
+      <Card className="border-l-2 border-l-destructive">
       <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-2 text-base font-semibold">
@@ -145,17 +152,23 @@ export function FoundationAlertsCard({
                 {relativeTime(v.createdAt)}
               </span>
               <span className="w-8 shrink-0">
-                {v.commitSha ? (
-                  <TraceLauncher
-                    projectId={projectId}
-                    commitSha={v.commitSha}
-                    size="icon-sm"
-                    variant="ghost"
-                    label={`Inspect commit ${v.commitSha.slice(0, 7)}`}
-                  >
-                    <SearchCheckIcon />
-                  </TraceLauncher>
-                ) : null}
+                {/*
+                  An eye, not a checkmark. The old icon read as a completed state
+                  rather than a control you can open, and this is the one
+                  affordance on the row that leads anywhere. Labelled as an
+                  action, with a tooltip and a focus ring so it is reachable and
+                  visible from the keyboard.
+                */}
+                <button
+                  type="button"
+                  onClick={() => setInspecting(v.id)}
+                  aria-label={`Inspect Foundation violation: ${v.rule}`}
+                  title="Inspect this Foundation violation"
+                  data-testid={`inspect-violation-${v.id}`}
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                >
+                  <EyeIcon className="size-4" />
+                </button>
               </span>
             </li>
           ))}
@@ -182,5 +195,18 @@ export function FoundationAlertsCard({
         </div>
       </CardContent>
     </Card>
+
+    {inspected ? (
+      <FoundationInspectDialog
+        violationId={inspected.id}
+        projectId={projectId}
+        rule={inspected.rule}
+        open
+        onOpenChange={(next) => {
+          if (!next) setInspecting(null);
+        }}
+      />
+    ) : null}
+    </>
   );
 }
