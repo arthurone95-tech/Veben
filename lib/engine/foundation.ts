@@ -218,6 +218,24 @@ async function refineWithAi(base: RuleResult, foundationId: string): Promise<Rul
   // window was shorter than the cap.
   const offered = selectCommitsForFoundationAi(base.evidence.commits);
 
+  /**
+   * The shape the prompt actually needs, narrowed rather than widened with `any`.
+   *
+   * `RuleEvidenceCommit` declares only sha/message/changedFiles, but a commit
+   * window built from the repository carries per-file patches as well, and the
+   * prompt is given them. The extra field is optional here so a commit without
+   * patches still renders - the block below already skips it - which is what
+   * `any` was standing in for.
+   *
+   * This was the only `no-explicit-any` error in the repository, and because
+   * `next build` lints and no `eslint.ignoreDuringBuilds` is set, it failed every
+   * deployment that pushed this branch.
+   */
+  type AiPromptCommit = RuleEvidenceCommit & {
+    changedFileDiffs?: Record<string, string | null> | null;
+  };
+  const promptCommits = offered as AiPromptCommit[];
+
   // Read once, defensively. The log lines below run on the failure path, and a
   // diagnostic that can itself throw would turn a model fault into a failed
   // scan - which is the exact inversion this module exists to avoid.
@@ -230,7 +248,7 @@ async function refineWithAi(base: RuleResult, foundationId: string): Promise<Rul
       baseUrl: config.baseUrl,
       model: config.model,
       rule: base.rule,
-      commits: offered.map((c: any) => {
+      commits: promptCommits.map((c) => {
         const fileDiffs: Record<string, string | null> = {};
         if (c.changedFileDiffs) {
           for (const f of c.changedFiles ?? []) {

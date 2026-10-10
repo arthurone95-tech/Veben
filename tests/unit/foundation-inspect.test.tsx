@@ -212,11 +212,14 @@ describe("Foundation Inspect", () => {
     expect(screen.queryByText("Diff of matched files")).toBeNull();
   });
 
-  it("shows the live cycle without a second click", async () => {
+  it("shows the live cycle collapsed, for the reader to open", async () => {
     renderDialog();
 
     await waitFor(() => expect(screen.getByTestId("lifecycle")).toBeTruthy());
-    expect(screen.getByTestId("lifecycle").getAttribute("data-default-open")).toBe("true");
+    // Approved behaviour, and the same rule the Foundation Violations page follows:
+    // opening a violation shows the finding, and the history is one deliberate
+    // click away. Two surfaces, one rule - a reader learns it once.
+    expect(screen.getByTestId("lifecycle").getAttribute("data-default-open")).toBe("false");
   });
 });
 

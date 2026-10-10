@@ -8,7 +8,7 @@
  *     method, the verdict, the detected-at time and the first breaching commit —
  *     all five already in the collapsed row directly above. That pushed the
  *     evidence, which is the only new information, below the fold.
- *  2. **Lifecycle is intentionally opt-in.** Opening the violation's details
+*  2. **Lifecycle is intentionally opt-in.** Opening the violation's details
  *     must leave the lifecycle collapsed; readers open "Show lifecycle" only
  *     when they want the additional history.
  *  3. **Actions reading as text.** At narrow widths the Dismiss/View details group
@@ -168,6 +168,16 @@ describe("expanded details", () => {
     // expand the page. FoundationLifecycle's own tests cover manual opening.
     expect(screen.getByTestId("lifecycle").getAttribute("data-default-open")).toBe("false");
     expect(lifecycleProps.every((p) => p.defaultOpen !== true)).toBe(true);
+  });
+
+  it("still renders the cycle at all, so it is one click away and not hidden", () => {
+    renderCard();
+    fireEvent.click(screen.getByRole("button", { name: /view details/i }));
+
+    // Collapsed is not the same as absent. Removing the section would satisfy a
+    // test that only checked for "not open" and quietly take the history away.
+    expect(screen.getByTestId("lifecycle")).toBeTruthy();
+    expect(lifecycleProps.some((p) => p.violationId === "v1")).toBe(true);
   });
 
   it("marks the row expanded so it reads as one unit with its details", () => {

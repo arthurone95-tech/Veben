@@ -317,8 +317,8 @@ export function FoundationInspectDialog({
               </p>
             ) : null}
 
-            {/* 5. The live cycle, without a second click. */}
-            <FoundationLifecycle violationId={view.id} rule={view.rule} projectId={projectId} defaultOpen />
+            {/* 5. The live cycle, collapsed. */}
+            <FoundationLifecycle violationId={view.id} rule={view.rule} projectId={projectId} />
 
             {actionError ? <StatusBanner tone="error">{actionError}</StatusBanner> : null}
 
